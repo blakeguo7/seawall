@@ -6,8 +6,8 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from seawall.swarm.registry import get_backend_registry
-from seawall.swarm.types import TeammateMessage
+from seawall.subagents.registry import get_backend_registry
+from seawall.subagents.types import SubagentMessage
 from seawall.tasks.manager import get_task_manager
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
 
@@ -46,9 +46,9 @@ class SendMessageTool(BaseTool):
         # send_message resolves correctly for any agent spawned by AgentTool.
         executor = registry.get_executor("subprocess")
 
-        teammate_msg = TeammateMessage(text=message, from_agent="coordinator")
+        subagent_msg = SubagentMessage(text=message, from_agent="coordinator")
         try:
-            await executor.send_message(agent_id, teammate_msg)
+            await executor.send_message(agent_id, subagent_msg)
         except ValueError as exc:
             return ToolResult(output=str(exc), is_error=True)
         except Exception as exc:

@@ -24,7 +24,7 @@ def _decode_task_worker_line(raw: str) -> str:
 
     Task-manager driven agent workers receive either:
     - a plain text line (initial prompt or simple follow-up), or
-    - a JSON object from ``send_message`` / teammate backends with a ``text`` field.
+    - a JSON object from ``send_message`` / sub-agent backends with a ``text`` field.
     """
     stripped = raw.strip()
     if not stripped:
@@ -111,7 +111,7 @@ async def run_task_worker(
 ) -> None:
     """Run a stdin-driven headless worker for background agent tasks.
 
-    This mode exists for subprocess teammates and other task-manager managed
+    This mode exists for subprocess sub-agents and other task-manager managed
     agent processes. It intentionally avoids the React TUI / Ink path so it
     can run without a controlling TTY.
 

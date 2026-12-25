@@ -77,8 +77,8 @@ seawall (cli.py)
  ├─ memory/        项目记忆文件，按相关性选取，并记录使用情况
  ├─ mcp/           MCP 客户端（支持 stdio 和 HTTP 两种服务器）
  ├─ sandbox/       可选的 shell 命令隔离：sandbox-runtime 或 Docker
- ├─ tasks/ swarm/ coordinator/   后台任务；子 Agent 以子进程方式运行；协调者模式
- ├─ skills/ plugins/             Markdown 写的 Skills（内置和用户自定义）以及插件包
+ ├─ tasks/ subagents/ coordinator/  后台任务；子 Agent 以子进程方式运行；协调者模式
+ ├─ skills/ plugins/                Markdown 写的 Skills（内置和用户自定义）以及插件包
  └─ commands/      60 多个斜杠命令（/compact、/resume、/permissions、/mcp、/provider、/diff 等）
 frontend/terminal  React + Ink 终端界面，通过标准输入输出与 Python 后端通信
 ```

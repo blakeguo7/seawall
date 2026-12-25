@@ -9,7 +9,7 @@ import sys
 
 
 # Environment variable to override the sub-agent command
-TEAMMATE_COMMAND_ENV_VAR = "SEAWALL_TEAMMATE_COMMAND"
+SUBAGENT_COMMAND_ENV_VAR = "SEAWALL_TEAMMATE_COMMAND"
 
 
 # ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ TEAMMATE_COMMAND_ENV_VAR = "SEAWALL_TEAMMATE_COMMAND"
 # to reach the same endpoint as the parent, forwarded when they are set.
 # ---------------------------------------------------------------------------
 
-_TEAMMATE_ENV_VARS = [
+_SUBAGENT_ENV_VARS = [
     # --- API provider selection -------------------------------------------
     # Without these, sub-agents would default to the wrong endpoint provider
     # and fail all API calls.
@@ -69,7 +69,7 @@ _TEAMMATE_ENV_VARS = [
 ]
 
 
-def get_teammate_command() -> str:
+def get_subagent_command() -> str:
     """Return the executable used to spawn sub-agent processes.
 
     Resolution order:
@@ -80,7 +80,7 @@ def get_teammate_command() -> str:
        parent process.
     3. The ``seawall`` entry-point on PATH (installed package fallback).
     """
-    override = os.environ.get(TEAMMATE_COMMAND_ENV_VAR)
+    override = os.environ.get(SUBAGENT_COMMAND_ENV_VAR)
     if override:
         return override
 
@@ -199,7 +199,7 @@ def build_inherited_env_vars() -> dict[str, str]:
         "CLAUDE_CODE_COORDINATOR_MODE": "0",
     }
 
-    for key in _TEAMMATE_ENV_VARS:
+    for key in _SUBAGENT_ENV_VARS:
         value = os.environ.get(key)
         if value:
             env[key] = value

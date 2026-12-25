@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from seawall.swarm.registry import BackendRegistry, get_backend_registry
-from seawall.swarm.subprocess_backend import SubprocessBackend
-from seawall.swarm.types import TeammateExecutor
+from seawall.subagents.registry import BackendRegistry, get_backend_registry
+from seawall.subagents.subprocess_backend import SubprocessBackend
+from seawall.subagents.types import SubagentExecutor
 
 
 def test_registry_registers_subprocess_by_default():
@@ -25,7 +25,7 @@ def test_get_executor_defaults_to_subprocess():
     registry = BackendRegistry()
     executor = registry.get_executor()
     assert executor is registry.get_executor("subprocess")
-    assert isinstance(executor, TeammateExecutor)
+    assert isinstance(executor, SubagentExecutor)
 
 
 def test_get_executor_unknown_raises():

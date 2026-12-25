@@ -10,7 +10,7 @@ BackendType = Literal["subprocess"]
 
 
 @dataclass
-class TeammateSpawnConfig:
+class SubagentSpawnConfig:
     """Configuration for spawning a sub-agent."""
 
     name: str
@@ -78,7 +78,7 @@ class SpawnResult:
 
 
 @dataclass
-class TeammateMessage:
+class SubagentMessage:
     """Message to send to a running agent."""
 
     text: str
@@ -89,7 +89,7 @@ class TeammateMessage:
 
 
 @runtime_checkable
-class TeammateExecutor(Protocol):
+class SubagentExecutor(Protocol):
     """Protocol for sub-agent execution backends.
 
     Abstracts spawn / messaging / shutdown so that a new backend (for example a
@@ -102,11 +102,11 @@ class TeammateExecutor(Protocol):
         """Check if this backend is available on the system."""
         ...
 
-    async def spawn(self, config: TeammateSpawnConfig) -> SpawnResult:
+    async def spawn(self, config: SubagentSpawnConfig) -> SpawnResult:
         """Spawn a new agent with the given configuration."""
         ...
 
-    async def send_message(self, agent_id: str, message: TeammateMessage) -> None:
+    async def send_message(self, agent_id: str, message: SubagentMessage) -> None:
         """Send a message to a running agent via stdin."""
         ...
 

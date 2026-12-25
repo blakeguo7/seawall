@@ -1,4 +1,4 @@
-"""Tests for subprocess teammate spawning."""
+"""Tests for subprocess sub-agent spawning."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import pytest
 
 from seawall.tasks.manager import BackgroundTaskManager
 from seawall.tasks.types import TaskRecord
-from seawall.swarm.subprocess_backend import SubprocessBackend
-from seawall.swarm.types import TeammateSpawnConfig
+from seawall.subagents.subprocess_backend import SubprocessBackend
+from seawall.subagents.types import SubagentSpawnConfig
 
 
 def _argv_str(captured: dict) -> str:
@@ -36,10 +36,10 @@ async def test_subprocess_backend_forwards_system_prompt_in_command(monkeypatch,
         )
 
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
-    monkeypatch.setattr("seawall.swarm.subprocess_backend.get_teammate_command", lambda: "/usr/bin/python3")
+    monkeypatch.setattr("seawall.subagents.subprocess_backend.get_subagent_command", lambda: "/usr/bin/python3")
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="reviewer",
         team="default",
         prompt="Review the code changes.",
@@ -74,10 +74,10 @@ async def test_subprocess_backend_forwards_append_system_prompt_mode(monkeypatch
         )
 
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
-    monkeypatch.setattr("seawall.swarm.subprocess_backend.get_teammate_command", lambda: "/usr/bin/python3")
+    monkeypatch.setattr("seawall.subagents.subprocess_backend.get_subagent_command", lambda: "/usr/bin/python3")
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="reviewer",
         team="default",
         prompt="Review the code changes.",
@@ -100,7 +100,7 @@ async def test_subprocess_backend_forwards_append_system_prompt_mode(monkeypatch
 async def test_subprocess_backend_passes_argv_list_not_shell_command(
     monkeypatch, tmp_path: Path
 ):
-    """Regression test for #230: teammate spawn must use the direct-exec
+    """Regression test for #230: sub-agent spawn must use the direct-exec
     ``argv`` path, not the shell-evaluated ``command`` path. Shell routing
     via Git Bash on Windows cannot reliably exec Windows-pathed binaries
     (e.g. ``C:\\Users\\...\\python.exe``) when bash is itself launched via
@@ -124,7 +124,7 @@ async def test_subprocess_backend_passes_argv_list_not_shell_command(
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="worker",
         team="default",
         prompt="hi",
@@ -139,7 +139,7 @@ async def test_subprocess_backend_passes_argv_list_not_shell_command(
     assert captured.get("command") is None
     argv = captured.get("argv")
     assert isinstance(argv, list) and argv, "expected non-empty argv list"
-    # First element is the exact Python interpreter selected for teammate spawn.
+    # First element is the exact Python interpreter selected for sub-agent spawn.
     assert argv[0] == sys.executable
     # Tail must include the worker invocation.
     assert "--task-worker" in argv
@@ -149,7 +149,7 @@ async def test_subprocess_backend_passes_argv_list_not_shell_command(
 async def test_subprocess_backend_argv_preserves_windows_backslashes(
     monkeypatch, tmp_path: Path
 ):
-    """When ``get_teammate_command()`` returns a Windows path with
+    """When ``get_subagent_command()`` returns a Windows path with
     backslashes, those backslashes must arrive at the manager intact.
     Using a list (``argv``) instead of a shell-evaluated string is what
     makes that guarantee — there is no shell escape parser between us
@@ -176,7 +176,7 @@ async def test_subprocess_backend_argv_preserves_windows_backslashes(
     monkeypatch.setenv("SEAWALL_TEAMMATE_COMMAND", win_path)
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="worker",
         team="default",
         prompt="hi",
@@ -195,7 +195,7 @@ async def test_subprocess_backend_argv_preserves_windows_backslashes(
 async def test_subprocess_backend_passes_env_via_kwarg(
     monkeypatch, tmp_path: Path
 ):
-    """Inherited teammate env vars must flow through ``env=`` on
+    """Inherited sub-agent env vars must flow through ``env=`` on
     ``create_agent_task`` and never be embedded in argv as ``KEY=val``
     tokens (which the OS would just pass to the child as plain args)."""
     captured: dict[str, object] = {}
@@ -214,12 +214,12 @@ async def test_subprocess_backend_passes_env_via_kwarg(
 
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
     monkeypatch.setattr(
-        "seawall.swarm.subprocess_backend.get_teammate_command",
+        "seawall.subagents.subprocess_backend.get_subagent_command",
         lambda: "/usr/bin/python3",
     )
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="worker",
         team="default",
         prompt="hi",
@@ -265,7 +265,7 @@ async def test_subprocess_backend_does_not_inject_env_when_command_overridden(
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
 
     backend = SubprocessBackend()
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="worker",
         team="default",
         prompt="hi",
@@ -299,9 +299,9 @@ async def test_subprocess_backend_passes_the_parents_permissions_to_the_worker(m
         )
 
     monkeypatch.setattr(BackgroundTaskManager, "create_agent_task", _fake_create_agent_task)
-    monkeypatch.setattr("seawall.swarm.subprocess_backend.get_teammate_command", lambda: "/usr/bin/python3")
+    monkeypatch.setattr("seawall.subagents.subprocess_backend.get_subagent_command", lambda: "/usr/bin/python3")
 
-    config = TeammateSpawnConfig(
+    config = SubagentSpawnConfig(
         name="worker",
         team="default",
         prompt="do it",

@@ -26,7 +26,7 @@ def _encode_task_worker_payload(data: str) -> bytes:
     Plain-text prompts may contain embedded newlines, so they cannot be written
     directly to a readline()-based worker protocol. We wrap them in a JSON
     object with a ``text`` field, while preserving already-structured payloads
-    emitted by teammate backends.
+    emitted by sub-agent backends.
     """
 
     stripped = data.rstrip("\n")
@@ -74,7 +74,7 @@ class BackgroundTaskManager:
         argv list) must be supplied. The ``argv`` form bypasses shell
         invocation entirely — it spawns the executable directly via
         ``asyncio.create_subprocess_exec(*argv)`` — which is the right choice
-        for teammate spawning on Windows: Git Bash cannot reliably exec
+        for sub-agent spawning on Windows: Git Bash cannot reliably exec
         Windows-pathed binaries (e.g. ``C:\\Users\\...\\python.exe``) when it
         is itself launched via ``create_subprocess_exec`` with that path
         embedded in a ``-lc`` string, even though the same shell call works
@@ -127,7 +127,7 @@ class BackgroundTaskManager:
         """Start a local agent task as a subprocess.
 
         Prefer ``argv`` (direct exec, no shell) over ``command`` (shell-
-        evaluated) for teammate spawn — see :meth:`create_shell_task` for
+        evaluated) for sub-agent spawn — see :meth:`create_shell_task` for
         the cross-platform reasoning. ``env`` is forwarded to
         :meth:`create_shell_task` and ultimately merged with ``os.environ``
         at process spawn time.
@@ -304,7 +304,7 @@ class BackgroundTaskManager:
             merged_env = None
 
         if task.argv is not None:
-            # Direct-exec route. No shell. Used for teammate spawn so we
+            # Direct-exec route. No shell. Used for sub-agent spawn so we
             # don't have to round-trip Windows paths through Git Bash, which
             # cannot reliably exec ``C:\\...\\python.exe`` when launched
             # itself via ``asyncio.create_subprocess_exec`` (see #230).

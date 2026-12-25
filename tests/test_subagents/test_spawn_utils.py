@@ -1,4 +1,4 @@
-"""Tests for teammate spawn helper behavior."""
+"""Tests for sub-agent spawn helper behavior."""
 
 from __future__ import annotations
 
@@ -6,19 +6,19 @@ import sys
 
 import pytest
 
-from seawall.swarm.spawn_utils import (
-    TEAMMATE_COMMAND_ENV_VAR,
+from seawall.subagents.spawn_utils import (
+    SUBAGENT_COMMAND_ENV_VAR,
     build_inherited_cli_flags,
     build_inherited_env_vars,
-    get_teammate_command,
+    get_subagent_command,
 )
 
 
-def test_get_teammate_command_prefers_current_interpreter(monkeypatch):
-    monkeypatch.delenv(TEAMMATE_COMMAND_ENV_VAR, raising=False)
+def test_get_subagent_command_prefers_current_interpreter(monkeypatch):
+    monkeypatch.delenv(SUBAGENT_COMMAND_ENV_VAR, raising=False)
     monkeypatch.setattr(sys, "executable", "/tmp/current-python")
 
-    command = get_teammate_command()
+    command = get_subagent_command()
 
     assert command == "/tmp/current-python"
 

@@ -1,4 +1,4 @@
-"""Subprocess-based TeammateExecutor implementation."""
+"""Subprocess-based SubagentExecutor implementation."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from seawall.swarm.spawn_utils import (
+from seawall.subagents.spawn_utils import (
     build_inherited_cli_flags,
     build_inherited_env_vars,
-    get_teammate_command,
+    get_subagent_command,
 )
-from seawall.swarm.types import (
+from seawall.subagents.types import (
     BackendType,
     SpawnResult,
-    TeammateMessage,
-    TeammateSpawnConfig,
+    SubagentMessage,
+    SubagentSpawnConfig,
 )
 from seawall.tasks.manager import get_task_manager
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 class SubprocessBackend:
-    """TeammateExecutor that runs each teammate as a separate subprocess.
+    """SubagentExecutor that runs each sub-agent as a separate subprocess.
 
     Uses the existing :class:`~seawall.tasks.manager.BackgroundTaskManager`
     to create and manage the child processes, communicating via stdin/stdout.
@@ -44,8 +44,8 @@ class SubprocessBackend:
         """Subprocess backend is always available."""
         return True
 
-    async def spawn(self, config: TeammateSpawnConfig) -> SpawnResult:
-        """Spawn a new teammate as a subprocess via the task manager.
+    async def spawn(self, config: SubagentSpawnConfig) -> SpawnResult:
+        """Spawn a new sub-agent as a subprocess via the task manager.
 
         Builds the appropriate CLI command and creates a ``local_agent`` task
         that accepts the initial prompt via stdin.
@@ -61,7 +61,7 @@ class SubprocessBackend:
             allowed_tools=config.allowed_tools,
             disallowed_tools=config.disallowed_tools,
         )
-        # Only inject the inherited teammate env vars when we are also
+        # Only inject the inherited sub-agent env vars when we are also
         # building the command ourselves. If the caller supplied a custom
         # ``config.command`` we honour their choice and don't second-guess
         # which env vars they want, matching pre-fix behaviour.
@@ -74,24 +74,24 @@ class SubprocessBackend:
             # pathed python interpreter when bash is itself launched via
             # ``asyncio.create_subprocess_exec`` (see issue #230).
             extra_env = build_inherited_env_vars()
-            teammate_cmd = get_teammate_command()
+            subagent_cmd = get_subagent_command()
             if (
-                teammate_cmd.endswith("python")
-                or teammate_cmd.endswith("python3")
-                or teammate_cmd.endswith("python.exe")
-                or teammate_cmd.endswith("python3.exe")
-                or "/python" in teammate_cmd
-                or "\\python" in teammate_cmd.lower()
+                subagent_cmd.endswith("python")
+                or subagent_cmd.endswith("python3")
+                or subagent_cmd.endswith("python.exe")
+                or subagent_cmd.endswith("python3.exe")
+                or "/python" in subagent_cmd
+                or "\\python" in subagent_cmd.lower()
             ):
-                argv = [teammate_cmd, "-m", "seawall", "--task-worker"] + flags
+                argv = [subagent_cmd, "-m", "seawall", "--task-worker"] + flags
             else:
-                argv = [teammate_cmd, "--task-worker"] + flags
+                argv = [subagent_cmd, "--task-worker"] + flags
 
         manager = get_task_manager()
         try:
             record = await manager.create_agent_task(
                 prompt=config.prompt,
-                description=f"Teammate: {agent_id}",
+                description=f"Sub-agent: {agent_id}",
                 cwd=config.cwd,
                 task_type=config.task_type,
                 model=config.model,
@@ -100,7 +100,7 @@ class SubprocessBackend:
                 env=extra_env,
             )
         except Exception as exc:
-            logger.error("Failed to spawn teammate %s: %s", agent_id, exc)
+            logger.error("Failed to spawn sub-agent %s: %s", agent_id, exc)
             return SpawnResult(
                 task_id="",
                 agent_id=agent_id,
@@ -110,17 +110,17 @@ class SubprocessBackend:
             )
 
         self._agent_tasks[agent_id] = record.id
-        logger.debug("Spawned teammate %s as task %s", agent_id, record.id)
+        logger.debug("Spawned sub-agent %s as task %s", agent_id, record.id)
         return SpawnResult(
             task_id=record.id,
             agent_id=agent_id,
             backend_type=self.type,
         )
 
-    async def send_message(self, agent_id: str, message: TeammateMessage) -> None:
-        """Send a message to a running teammate via its stdin pipe.
+    async def send_message(self, agent_id: str, message: SubagentMessage) -> None:
+        """Send a message to a running sub-agent via its stdin pipe.
 
-        The message is serialised as a single JSON line so the teammate can
+        The message is serialised as a single JSON line so the sub-agent can
         distinguish structured messages from plain prompts.
         """
         task_id = self._agent_tasks.get(agent_id)
@@ -142,7 +142,7 @@ class SubprocessBackend:
         logger.debug("Sent message to %s (task %s)", agent_id, task_id)
 
     async def shutdown(self, agent_id: str, *, force: bool = False) -> bool:
-        """Terminate a subprocess teammate.
+        """Terminate a subprocess sub-agent.
 
         Args:
             agent_id: The agent to terminate.
@@ -166,7 +166,7 @@ class SubprocessBackend:
         finally:
             self._agent_tasks.pop(agent_id, None)
 
-        logger.debug("Shut down teammate %s (task %s)", agent_id, task_id)
+        logger.debug("Shut down sub-agent %s (task %s)", agent_id, task_id)
         return True
 
     def get_task_id(self, agent_id: str) -> str | None:

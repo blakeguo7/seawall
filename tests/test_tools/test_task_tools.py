@@ -164,7 +164,7 @@ async def test_send_message_agent_path_uses_subprocess_backend(
     from seawall.tools.send_message_tool import SendMessageTool
 
     with patch(
-        "seawall.swarm.subprocess_backend.SubprocessBackend.send_message",
+        "seawall.subagents.subprocess_backend.SubprocessBackend.send_message",
         new_callable=AsyncMock,
     ) as mock_send:
         await SendMessageTool().execute(
@@ -252,7 +252,7 @@ async def test_agent_tool_rejects_unknown_mode(tmp_path: Path, monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_tool_hands_the_sessions_permissions_to_the_worker(tmp_path: Path, monkeypatch):
     """A worker runs under the parent's mode and tool lists, never under broader ones."""
-    from seawall.swarm.types import SpawnResult
+    from seawall.subagents.types import SpawnResult
 
     captured = {}
 

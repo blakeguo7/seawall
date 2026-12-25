@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field
 from seawall.coordinator.agent_definitions import get_agent_definition
 from seawall.coordinator.coordinator_mode import get_team_registry
 from seawall.hooks import HookEvent
-from seawall.swarm.registry import get_backend_registry
-from seawall.swarm.types import TeammateSpawnConfig
+from seawall.subagents.registry import get_backend_registry
+from seawall.subagents.types import SubagentSpawnConfig
 from seawall.tasks import get_task_manager
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
 
@@ -73,7 +73,7 @@ class AgentTool(BaseTool):
         registry = get_backend_registry()
         executor = registry.get_executor("subprocess")
 
-        config = TeammateSpawnConfig(
+        config = SubagentSpawnConfig(
             name=agent_name,
             team=team,
             prompt=arguments.prompt,

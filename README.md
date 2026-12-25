@@ -75,8 +75,8 @@ seawall (cli.py)
  ├─ memory/        project memory files with relevance selection and usage tracking
  ├─ mcp/           MCP client (stdio and HTTP servers)
  ├─ sandbox/       optional isolation for shell commands: sandbox-runtime or Docker
- ├─ tasks/ swarm/ coordinator/   background tasks; sub-agents run as subprocess workers; coordinator mode
- ├─ skills/ plugins/             markdown skills (bundled and user) and plugin packages
+ ├─ tasks/ subagents/ coordinator/  background tasks; sub-agents run as subprocess workers; coordinator mode
+ ├─ skills/ plugins/                markdown skills (bundled and user) and plugin packages
  └─ commands/      60+ slash commands (/compact, /resume, /permissions, /mcp, /provider, /diff, ...)
 frontend/terminal  React + Ink terminal UI, talks to the Python backend over stdin/stdout
 ```

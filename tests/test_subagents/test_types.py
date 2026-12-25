@@ -1,12 +1,12 @@
-"""Tests for sub-agent type definitions: SpawnResult, TeammateMessage, TeammateSpawnConfig, TeammateExecutor."""
+"""Tests for sub-agent type definitions: SpawnResult, SubagentMessage, SubagentSpawnConfig, SubagentExecutor."""
 
 from __future__ import annotations
 
-from seawall.swarm.types import (
+from seawall.subagents.types import (
     SpawnResult,
-    TeammateExecutor,
-    TeammateMessage,
-    TeammateSpawnConfig,
+    SubagentExecutor,
+    SubagentMessage,
+    SubagentSpawnConfig,
 )
 
 
@@ -34,12 +34,12 @@ def test_spawn_result_failure():
 
 
 # ---------------------------------------------------------------------------
-# TeammateMessage
+# SubagentMessage
 # ---------------------------------------------------------------------------
 
 
-def test_teammate_message_required():
-    msg = TeammateMessage(text="hello", from_agent="leader")
+def test_subagent_message_required():
+    msg = SubagentMessage(text="hello", from_agent="leader")
     assert msg.text == "hello"
     assert msg.from_agent == "leader"
     assert msg.color is None
@@ -47,8 +47,8 @@ def test_teammate_message_required():
     assert msg.summary is None
 
 
-def test_teammate_message_full():
-    msg = TeammateMessage(
+def test_subagent_message_full():
+    msg = SubagentMessage(
         text="do this",
         from_agent="boss",
         color="green",
@@ -60,12 +60,12 @@ def test_teammate_message_full():
 
 
 # ---------------------------------------------------------------------------
-# TeammateSpawnConfig
+# SubagentSpawnConfig
 # ---------------------------------------------------------------------------
 
 
-def test_teammate_spawn_config_defaults():
-    cfg = TeammateSpawnConfig(
+def test_subagent_spawn_config_defaults():
+    cfg = SubagentSpawnConfig(
         name="worker",
         team="myteam",
         prompt="do work",
@@ -81,12 +81,12 @@ def test_teammate_spawn_config_defaults():
 
 
 # ---------------------------------------------------------------------------
-# TeammateExecutor protocol structural check
+# SubagentExecutor protocol structural check
 # ---------------------------------------------------------------------------
 
 
-def test_teammate_executor_is_protocol():
-    """TeammateExecutor is a runtime_checkable Protocol."""
+def test_subagent_executor_is_protocol():
+    """SubagentExecutor is a runtime_checkable Protocol."""
 
     class MockExecutor:
         type = "subprocess"
@@ -104,10 +104,10 @@ def test_teammate_executor_is_protocol():
             ...
 
     executor = MockExecutor()
-    assert isinstance(executor, TeammateExecutor)
+    assert isinstance(executor, SubagentExecutor)
 
 
-def test_teammate_executor_missing_method_fails_check():
+def test_subagent_executor_missing_method_fails_check():
     class IncompleteExecutor:
         type = "subprocess"
 
@@ -117,4 +117,4 @@ def test_teammate_executor_missing_method_fails_check():
         # Missing: spawn, send_message, shutdown
 
     incomplete = IncompleteExecutor()
-    assert not isinstance(incomplete, TeammateExecutor)
+    assert not isinstance(incomplete, SubagentExecutor)

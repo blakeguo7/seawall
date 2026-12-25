@@ -27,6 +27,7 @@ All notable changes to Seawall are recorded in this file. The format is based on
 
 ### Changed
 
+- The internal package `seawall.swarm` is now `seawall.subagents`, and its `Teammate*` classes are `Subagent*`: a parent agent starts sub-agents as separate processes, and they are not a group of equal agents. Behaviour is unchanged, and the `SEAWALL_TEAMMATE_COMMAND` environment variable keeps its name.
 - With the Docker sandbox enabled, the container is limited to 2 CPUs and 4 GB of memory by default (`sandbox.docker.cpu_limit` and `memory_limit`; they used to default to no limit), and its root filesystem is read-only. A command that needs more, or writes outside the project and `/tmp`, needs the settings raised, a mount in `extra_mounts`, or `read_only_root` off.
 - Users and the model see the name Seawall: `seawall --help` and `--version`, slash commands, the system prompt, the task-restart notice, the transcript export and the HTTP user agent. The command is `seawall` (short alias `sw`), the Python package is `seawall`, state lives in `~/.seawall`, the environment variables start with `SEAWALL_` and the distribution is named `seawall`.
 - Cron jobs of kind `agent_turn` run `python -m seawall --print <message>` and select their provider profile through `SEAWALL_PROFILE`.

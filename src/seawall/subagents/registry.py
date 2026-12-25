@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from seawall.swarm.types import BackendType, TeammateExecutor
+from seawall.subagents.types import BackendType, SubagentExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +13,7 @@ DEFAULT_BACKEND: BackendType = "subprocess"
 
 
 class BackendRegistry:
-    """Registry that maps backend names to :class:`TeammateExecutor` instances.
+    """Registry that maps backend names to :class:`SubagentExecutor` instances.
 
     The subprocess backend is registered by default and used when no backend
     is named. Other executors can be added with :meth:`register_backend`.
@@ -25,15 +25,15 @@ class BackendRegistry:
     """
 
     def __init__(self) -> None:
-        self._backends: dict[BackendType, TeammateExecutor] = {}
+        self._backends: dict[BackendType, SubagentExecutor] = {}
         self._register_defaults()
 
-    def register_backend(self, executor: TeammateExecutor) -> None:
+    def register_backend(self, executor: SubagentExecutor) -> None:
         """Register an executor under its declared ``type`` key."""
         self._backends[executor.type] = executor
         logger.debug("Registered backend: %s", executor.type)
 
-    def get_executor(self, backend: BackendType | None = None) -> TeammateExecutor:
+    def get_executor(self, backend: BackendType | None = None) -> SubagentExecutor:
         """Return the executor for ``backend`` (the default backend when omitted).
 
         Raises:
@@ -67,7 +67,7 @@ class BackendRegistry:
         self._register_defaults()
 
     def _register_defaults(self) -> None:
-        from seawall.swarm.subprocess_backend import SubprocessBackend
+        from seawall.subagents.subprocess_backend import SubprocessBackend
 
         self._backends["subprocess"] = SubprocessBackend()
 

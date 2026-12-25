@@ -119,7 +119,7 @@ async def test_create_shell_task_argv_path_bypasses_shell(tmp_path: Path, monkey
     """The argv path runs the executable directly via
     ``asyncio.create_subprocess_exec(*argv)`` with no shell. This is the
     fix for #230: bash on Windows cannot exec Windows-pathed binaries
-    when launched via ``create_subprocess_exec``, so teammate spawn must
+    when launched via ``create_subprocess_exec``, so sub-agent spawn must
     not route through a shell."""
     monkeypatch.setenv("SEAWALL_DATA_DIR", str(tmp_path / "data"))
     manager = BackgroundTaskManager()
