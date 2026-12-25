@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
+from seawall.utils.edit_lock import edit_lock
 
 
 class FileWriteToolInput(BaseModel):
@@ -41,23 +42,29 @@ class FileWriteTool(BaseTool):
             if not allowed:
                 return ToolResult(output=f"Sandbox: {reason}", is_error=True)
 
-        approval_prompt = context.metadata.get("edit_approval_prompt") if context.metadata else None
-        if approval_prompt is not None:
-            original = path.read_text(encoding="utf-8") if path.exists() else ""
-            diff_text, added, removed = _compute_diff(str(path), original, arguments.content)
-            reply = await approval_prompt(str(path), diff_text, added, removed)
-            if reply == "reject":
-                return ToolResult(output=f"Write rejected by user: {path}", is_error=True)
+        async with edit_lock(path):
+            approval_prompt = context.metadata.get("edit_approval_prompt") if context.metadata else None
+            if approval_prompt is not None:
+                original = path.read_text(encoding="utf-8") if path.exists() else ""
+                diff_text, added, removed = _compute_diff(str(path), original, arguments.content)
+                reply = await approval_prompt(str(path), diff_text, added, removed)
+                if reply == "reject":
+                    return ToolResult(output=f"Write rejected by user: {path}", is_error=True)
+                if (path.read_text(encoding="utf-8") if path.exists() else "") != original:
+                    return ToolResult(
+                        output=f"{path} changed while waiting for approval, so it was not written. Read it again.",
+                        is_error=True,
+                    )
+                if arguments.create_directories:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(arguments.content, encoding="utf-8")
+                stats = f"  ({_ANSI_GREEN}+{added}{_ANSI_RESET} {_ANSI_RED}-{removed}{_ANSI_RESET})"
+                return ToolResult(output=f"Wrote {path}{stats}")
+
             if arguments.create_directories:
                 path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(arguments.content, encoding="utf-8")
-            stats = f"  ({_ANSI_GREEN}+{added}{_ANSI_RESET} {_ANSI_RED}-{removed}{_ANSI_RESET})"
-            return ToolResult(output=f"Wrote {path}{stats}")
-
-        if arguments.create_directories:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(arguments.content, encoding="utf-8")
-        return ToolResult(output=f"Wrote {path}")
+            return ToolResult(output=f"Wrote {path}")
 
 
 def _resolve_path(base: Path, candidate: str) -> Path:

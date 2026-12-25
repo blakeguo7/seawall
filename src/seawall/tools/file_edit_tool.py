@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
+from seawall.utils.edit_lock import edit_lock
 
 
 class FileEditToolInput(BaseModel):
@@ -42,30 +43,36 @@ class FileEditTool(BaseTool):
             if not allowed:
                 return ToolResult(output=f"Sandbox: {reason}", is_error=True)
 
-        if not path.exists():
-            return ToolResult(output=f"File not found: {path}", is_error=True)
+        async with edit_lock(path):
+            if not path.exists():
+                return ToolResult(output=f"File not found: {path}", is_error=True)
 
-        original = path.read_text(encoding="utf-8")
-        if arguments.old_str not in original:
-            return ToolResult(output="old_str was not found in the file", is_error=True)
+            original = path.read_text(encoding="utf-8")
+            if arguments.old_str not in original:
+                return ToolResult(output="old_str was not found in the file", is_error=True)
 
-        if arguments.replace_all:
-            updated = original.replace(arguments.old_str, arguments.new_str)
-        else:
-            updated = original.replace(arguments.old_str, arguments.new_str, 1)
+            if arguments.replace_all:
+                updated = original.replace(arguments.old_str, arguments.new_str)
+            else:
+                updated = original.replace(arguments.old_str, arguments.new_str, 1)
 
-        approval_prompt = context.metadata.get("edit_approval_prompt") if context.metadata else None
-        if approval_prompt is not None:
-            diff_text, added, removed = _compute_diff(str(path), original, updated)
-            reply = await approval_prompt(str(path), diff_text, added, removed)
-            if reply == "reject":
-                return ToolResult(output=f"Edit rejected by user: {path}", is_error=True)
+            approval_prompt = context.metadata.get("edit_approval_prompt") if context.metadata else None
+            if approval_prompt is not None:
+                diff_text, added, removed = _compute_diff(str(path), original, updated)
+                reply = await approval_prompt(str(path), diff_text, added, removed)
+                if reply == "reject":
+                    return ToolResult(output=f"Edit rejected by user: {path}", is_error=True)
+                if not path.exists() or path.read_text(encoding="utf-8") != original:
+                    return ToolResult(
+                        output=f"{path} changed while waiting for approval, so the edit was not applied. Read it again.",
+                        is_error=True,
+                    )
+                path.write_text(updated, encoding="utf-8")
+                stats = f"  ({_ANSI_GREEN}+{added}{_ANSI_RESET} {_ANSI_RED}-{removed}{_ANSI_RESET})"
+                return ToolResult(output=f"Updated {path}{stats}")
+
             path.write_text(updated, encoding="utf-8")
-            stats = f"  ({_ANSI_GREEN}+{added}{_ANSI_RESET} {_ANSI_RED}-{removed}{_ANSI_RESET})"
-            return ToolResult(output=f"Updated {path}{stats}")
-
-        path.write_text(updated, encoding="utf-8")
-        return ToolResult(output=f"Updated {path}")
+            return ToolResult(output=f"Updated {path}")
 
 
 def _resolve_path(base: Path, candidate: str) -> Path:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 from pathlib import Path
 
@@ -421,3 +422,70 @@ async def test_cron_create_agent_turn_payload(tmp_path: Path, monkeypatch):
     assert "daily-summary" in list_result.output
     assert "Asia/Hong_Kong" in list_result.output
     assert "payload: agent_turn" in list_result.output
+
+
+def _slow_approval_context(cwd: Path) -> ToolExecutionContext:
+    """Edits need approval, and the answer takes long enough for another tool call to run."""
+
+    async def _approve(path: str, diff: str, added: int, removed: int) -> str:
+        await asyncio.sleep(0.01)
+        return "once"
+
+    return ToolExecutionContext(cwd=cwd, metadata={"edit_approval_prompt": _approve})
+
+
+@pytest.mark.asyncio
+async def test_concurrent_edits_to_one_file_are_all_kept(tmp_path: Path):
+    target = tmp_path / "notes.txt"
+    target.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    context = _slow_approval_context(tmp_path)
+
+    results = await asyncio.gather(
+        *[
+            FileEditTool().execute(FileEditToolInput(path="notes.txt", old_str=old, new_str=old.upper()), context)
+            for old in ("one", "two", "three")
+        ]
+    )
+
+    assert [result.is_error for result in results] == [False, False, False]
+    assert target.read_text(encoding="utf-8") == "ONE\nTWO\nTHREE\n"
+
+
+@pytest.mark.asyncio
+async def test_edit_started_during_a_write_applies_to_the_written_content(tmp_path: Path):
+    target = tmp_path / "notes.txt"
+    target.write_text("old\n", encoding="utf-8")
+    context = _slow_approval_context(tmp_path)
+
+    written, edited = await asyncio.gather(
+        FileWriteTool().execute(FileWriteToolInput(path="notes.txt", content="new alpha\n"), context),
+        FileEditTool().execute(FileEditToolInput(path="notes.txt", old_str="alpha", new_str="beta"), context),
+    )
+
+    assert not written.is_error
+    assert not edited.is_error
+    assert target.read_text(encoding="utf-8") == "new beta\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["edit", "write"])
+async def test_file_changed_by_something_else_during_approval_is_not_overwritten(tmp_path: Path, tool_name: str):
+    """The user, a shell command or a sub-agent can change the file while the approval is open."""
+    target = tmp_path / "notes.txt"
+    target.write_text("one\n", encoding="utf-8")
+
+    async def _approve(path: str, diff: str, added: int, removed: int) -> str:
+        target.write_text("one\nadded meanwhile\n", encoding="utf-8")
+        return "once"
+
+    context = ToolExecutionContext(cwd=tmp_path, metadata={"edit_approval_prompt": _approve})
+    if tool_name == "edit":
+        result = await FileEditTool().execute(
+            FileEditToolInput(path="notes.txt", old_str="one", new_str="ONE"), context
+        )
+    else:
+        result = await FileWriteTool().execute(FileWriteToolInput(path="notes.txt", content="ONE\n"), context)
+
+    assert result.is_error
+    assert "changed while waiting for approval" in result.output
+    assert target.read_text(encoding="utf-8") == "one\nadded meanwhile\n"
