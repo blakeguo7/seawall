@@ -172,6 +172,7 @@ class SessionManager:
         self._running = 0
         self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._cleaner: asyncio.Task[None] | None = None
         self._known_tools = {tool.name.lower() for tool in create_default_tool_registry().list_tools()}
 
     # --- life cycle -----------------------------------------------------------------------------
@@ -190,6 +191,35 @@ class SessionManager:
                 },
             )
             self.bus.notify(run["session_id"])
+        if self.config.keep_events_days is not None:
+            self._cleaner = self._loop.create_task(self._clean_up(), name="clean-up")
+
+    def _events_cutoff(self) -> float | None:
+        """Events from before this moment are deleted; None if they are kept."""
+        days = self.config.keep_events_days
+        return None if days is None else time.time() - days * 86400
+
+    async def delete_old_events(self) -> int:
+        """Delete the events that are past ``keep_events_days``, a batch at a time. Returns how many."""
+        cutoff = self._events_cutoff()
+        if cutoff is None:
+            return 0
+        total = 0
+        while deleted := await self.store.delete_events_before(cutoff):
+            total += deleted
+            await asyncio.sleep(0.01)  # let waiting runs write their events between two batches
+        return total
+
+    async def _clean_up(self) -> None:
+        """Delete old events now and then again every ``cleanup_interval_seconds``."""
+        while True:
+            try:
+                deleted = await self.delete_old_events()
+                if deleted:
+                    log.info("deleted %d events older than %g days", deleted, self.config.keep_events_days)
+            except Exception:
+                log.exception("could not delete old events; trying again later")
+            await asyncio.sleep(self.config.cleanup_interval_seconds)
 
     def begin_shutdown(self) -> None:
         """Stop taking new work and wake the streams so they can end. Call it on the event loop's thread."""
@@ -207,6 +237,9 @@ class SessionManager:
     async def shutdown(self) -> None:
         """Interrupt the runs, wait for them to wrap up, and close every runtime."""
         self.begin_shutdown()
+        if self._cleaner is not None:
+            self._cleaner.cancel()
+            await asyncio.wait({self._cleaner})
         runs = [live.run for live in self._live.values() if live.run is not None]
         for run in runs:
             self._stop_run(run, "interrupted", "the server is shutting down")
@@ -711,6 +744,11 @@ class SessionManager:
         server process is executing (the stream then wakes by polling).
         """
         self._check_id(session_id)
+        # A run so old that its events may be deleted has nothing more to say: without this, a
+        # stream waiting for its ``run.finished`` would wait for ever.
+        cutoff = self._events_cutoff()
+        ended = await self.store.run_finished_at(session_id, until_run) if until_run and cutoff is not None else None
+        over = ended is not None and cutoff is not None and ended < cutoff
         waiter = self.bus.subscribe(session_id)
         try:
             cursor = after
@@ -724,6 +762,8 @@ class SessionManager:
                         return
                 if rows:
                     continue
+                if over:
+                    return
                 if self.bus.closed or await self.store.get_session(session_id) is None:
                     return
                 await waiter.wait(self.config.poll_seconds)

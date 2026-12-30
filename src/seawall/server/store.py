@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS events (
     data_json TEXT NOT NULL,
     PRIMARY KEY (session_id, seq)
 );
+CREATE INDEX IF NOT EXISTS events_by_time ON events (ts);
 CREATE TABLE IF NOT EXISTS snapshots (
     session_id TEXT PRIMARY KEY,
     messages_json TEXT NOT NULL,
@@ -380,6 +381,27 @@ class SessionStore:
             ).fetchone()[0]
         )
 
+    async def delete_events_before(self, cutoff: float, *, limit: int = 2000) -> int:
+        """Delete up to ``limit`` events older than ``cutoff`` and return how many went.
+
+        Sessions with a run in progress are left alone. The last event of every session stays,
+        however old: the next number is counted from it, and a number must never be used twice or a
+        client resuming from ``Last-Event-ID`` would miss events. Call again until it returns 0; the
+        database is free for others between calls.
+        """
+
+        def run(conn: sqlite3.Connection) -> int:
+            return conn.execute(
+                "DELETE FROM events WHERE rowid IN ("
+                "SELECT e.rowid FROM events e JOIN sessions s ON s.id = e.session_id "
+                "WHERE e.ts < ? AND s.state = 'idle' "
+                "AND e.seq < (SELECT MAX(seq) FROM events WHERE session_id = e.session_id) "
+                "LIMIT ?)",
+                (cutoff, limit),
+            ).rowcount
+
+        return await self._call(run)
+
     # --- snapshots ------------------------------------------------------------------------------
 
     async def save_snapshot(self, session_id: str, messages: list[dict[str, Any]], tool_metadata: dict[str, Any]) -> None:
@@ -478,6 +500,17 @@ class SessionStore:
                 (status, stop_reason, detail, turns, time.time(), run_id),
             )
         )
+
+    async def run_finished_at(self, session_id: str, run_id: str) -> float | None:
+        """When a run ended; None if it has not, or there is no such run."""
+
+        def run(conn: sqlite3.Connection) -> float | None:
+            row = conn.execute(
+                "SELECT finished_at FROM runs WHERE id = ? AND session_id = ?", (run_id, session_id)
+            ).fetchone()
+            return row["finished_at"] if row else None
+
+        return await self._call(run)
 
     async def list_runs(self, session_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         def run(conn: sqlite3.Connection) -> list[dict[str, Any]]:

@@ -83,7 +83,7 @@ def test_flags_and_environment_become_the_configuration(workspace, tmp_path, mon
         "--workspace", str(workspace), "--host", "127.0.0.1", "--port", "9123", "--db", str(tmp_path / "x.db"),
         "--max-concurrent-runs", "3", "--max-queued-runs", "5", "--max-loaded-sessions", "7",
         "--max-budget-usd", "1.5", "--max-total-tokens", "5000", "--max-seconds", "90", "--max-turns", "12",
-        "--max-message-chars", "2000",
+        "--max-message-chars", "2000", "--max-file-mb", "1.5", "--keep-events-days", "14",
         "--approval-timeout", "20", "--run-timeout", "600", "--allow-full-auto", "--log-level", "WARNING",
         env={TOKEN_ENV: TOKEN},
     )
@@ -94,6 +94,8 @@ def test_flags_and_environment_become_the_configuration(workspace, tmp_path, mon
     assert (config.max_budget_usd, config.max_total_tokens, config.max_seconds, config.max_turns) == (1.5, 5000, 90, 12)
     assert config.approval_timeout_seconds == 20 and config.run_timeout_seconds == 600
     assert config.max_message_chars == 2000
+    assert config.max_file_bytes == 1536 * 1024 and config.keep_events_days == 14
+    assert "deleted after 14 days" in result.output  # nor what is thrown away
     assert config.allow_full_auto is True and config.allow_no_auth is False
     assert seen["log_level"] == "warning"
     assert "WARNING" in result.output and "no sandbox" in result.output  # the banner does not hide the risks
