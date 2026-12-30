@@ -171,8 +171,8 @@ class WorkspaceFiles:
 
     def _begin(self, requested: str, overwrite: bool) -> _Upload:
         target = self._resolve(requested)
-        self._check_target(target, overwrite)
         try:
+            self._check_target(target, overwrite)
             target.parent.mkdir(parents=True, exist_ok=True)
             fd, part = tempfile.mkstemp(prefix=UPLOAD_PREFIX, dir=target.parent)
         except (FileExistsError, NotADirectoryError) as exc:
