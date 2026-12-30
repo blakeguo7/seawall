@@ -37,6 +37,14 @@ class SessionSpec(BaseModel):
         return names
 
 
+class SessionChange(BaseModel):
+    """What can be changed in a session that exists."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    permission_mode: Literal["default", "plan", "full_auto"]
+
+
 class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

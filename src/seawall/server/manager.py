@@ -55,6 +55,7 @@ from seawall.ui.overrides import SessionOverrides
 from seawall.ui.runtime import (
     RuntimeBundle,
     build_runtime,
+    change_permission_mode,
     close_runtime,
     prepare_submission,
     start_runtime,
@@ -292,13 +293,8 @@ class SessionManager:
         cfg = self.config
         if await self.store.count_sessions() >= cfg.max_sessions:
             raise ApiError(403, "session_limit", f"the server keeps at most {cfg.max_sessions} sessions; delete some")
-        if (spec.permission_mode == "full_auto" or spec.allowed_tools) and not cfg.allow_full_auto:
-            raise ApiError(
-                403,
-                "unattended_disabled",
-                "this server does not allow sessions that run tools without approval "
-                "(permission_mode full_auto, or a non-empty allowed_tools)",
-            )
+        if spec.permission_mode == "full_auto" or spec.allowed_tools:
+            self._check_unattended()
         cwd = self._resolve_cwd(spec.cwd)
         spec = spec.model_copy(update={"permission_mode": spec.permission_mode or "default"})
         spec = self._apply_caps(spec, strict=True)
@@ -320,6 +316,40 @@ class SessionManager:
         )
         await self.store.create_session(row)
         return row, warnings
+
+    def _check_unattended(self) -> None:
+        if not self.config.allow_full_auto:
+            raise ApiError(
+                403,
+                "unattended_disabled",
+                "this server does not allow sessions that run tools without approval "
+                "(permission_mode full_auto, or a non-empty allowed_tools)",
+            )
+
+    async def change_mode(self, session_id: str, mode: str) -> SessionRow:
+        """Change the permission mode, at once: a run that is going on follows it from its next tool call.
+
+        What is waiting for an approval when the session becomes ``full_auto`` is approved, since it
+        would not have been asked about any more.
+        """
+        self._accepting()
+        if mode == "full_auto":
+            self._check_unattended()
+        row = await self.get_session(session_id)
+        if row.spec.get("permission_mode") == mode:
+            return row
+        if row.lease_owner not in (None, self.config.server_id) and (row.lease_expires_at or 0) > time.time():
+            raise ApiError(409, "session_elsewhere", "the session is being run by another server")
+        await self.store.update_spec(session_id, permission_mode=mode)
+        live = self._live.get(session_id)
+        if live is not None:
+            async with live.lock:  # a runtime that is just being built may still have read the old mode
+                if live.bundle is not None:
+                    change_permission_mode(live.bundle, mode)
+                    live.bundle.audit.record("permission.mode_changed", mode=mode, decided_by="api")
+                if mode == "full_auto" and live.approver is not None:
+                    live.approver.approve_all("the session was switched to full_auto")
+        return await self.get_session(session_id)
 
     def _resolve_cwd(self, requested: str | None) -> Path:
         root = self.config.workspace_root.resolve()

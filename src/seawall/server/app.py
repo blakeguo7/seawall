@@ -30,7 +30,7 @@ from seawall.server.config import ConfigError, ServerConfig, is_loopback
 from seawall.server.errors import ApiError
 from seawall.server.files import WorkspaceFiles
 from seawall.server.manager import ClientFactory, RunHandle, SessionManager
-from seawall.server.schemas import ApprovalIn, MessageIn, SessionSpec
+from seawall.server.schemas import ApprovalIn, MessageIn, SessionChange, SessionSpec
 from seawall.server.store import EventRow, SessionStore
 
 log = logging.getLogger(__name__)
@@ -252,6 +252,12 @@ async def get_session(request: Request) -> Response:
     return JSONResponse(row.to_dict())
 
 
+async def change_session(request: Request) -> Response:
+    change = _parse(SessionChange, await _read_json(request))
+    row = await _manager(request).change_mode(request.path_params["session_id"], change.permission_mode)
+    return JSONResponse(row.to_dict())
+
+
 async def delete_session(request: Request) -> Response:
     await _manager(request).delete_session(request.path_params["session_id"])
     return Response(status_code=204)
@@ -436,6 +442,7 @@ def create_app(config: ServerConfig, *, client_factory: ClientFactory | None = N
         Route(f"{API}/sessions", create_session, methods=["POST"]),
         Route(f"{API}/sessions", list_sessions, methods=["GET"]),
         Route(sessions, get_session, methods=["GET"]),
+        Route(sessions, change_session, methods=["PATCH"]),
         Route(sessions, delete_session, methods=["DELETE"]),
         Route(f"{sessions}/messages", post_message, methods=["POST"]),
         Route(f"{sessions}/messages", get_messages, methods=["GET"]),

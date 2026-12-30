@@ -38,7 +38,7 @@ from seawall.hooks import HookEvent, HookExecutionContext, HookExecutor, load_ho
 from seawall.hooks.hot_reload import HookReloader
 from seawall.mcp.client import McpClientManager
 from seawall.mcp.config import load_mcp_server_configs
-from seawall.permissions import PermissionChecker
+from seawall.permissions import PermissionChecker, PermissionMode
 from seawall.permissions.approvals import Approver
 from seawall.plugins import load_plugins
 from seawall.prompts import build_runtime_system_prompt
@@ -533,6 +533,13 @@ def _format_pending_tool_results(messages: list[ConversationMessage]) -> str | N
 
     lines.append("To continue from these results, run: /continue [COUNT].")
     return "\n".join(lines)
+
+
+def change_permission_mode(bundle: RuntimeBundle, mode: str) -> None:
+    """Give one session another permission mode, for good, without touching the settings on disk."""
+    bundle.settings_overrides["permission_mode"] = mode
+    bundle.engine.change_permission_mode(PermissionMode(mode))
+    bundle.app_state.set(permission_mode=mode)
 
 
 def sync_app_state(bundle: RuntimeBundle) -> None:

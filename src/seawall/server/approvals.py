@@ -81,6 +81,10 @@ class SessionApprover:
         """Answer a waiting request. False if it is not waiting here (unknown, answered or expired)."""
         return self._broker.resolve(approval_id, approved=approved, decided_by=decided_by, note=note)
 
+    def approve_all(self, note: str) -> int:
+        """Approve everything still waiting. Returns how many there were."""
+        return sum(self.resolve(id_, approved=True, note=note) for id_ in self.pending_ids())
+
     def pending_ids(self) -> list[str]:
         return [request.id for request in self._broker.pending()]
 
