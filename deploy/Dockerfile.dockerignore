@@ -1,0 +1,13 @@
+# Only what the image is built from. Everything else, secrets and local state included, stays out.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src
+!frontend/terminal/package.json
+!frontend/terminal/tsconfig.json
+!frontend/terminal/src
+**/__pycache__
+**/.DS_Store
+**/.env*

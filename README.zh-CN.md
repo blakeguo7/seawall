@@ -91,6 +91,8 @@ frontend/terminal  React + Ink 终端界面，通过标准输入输出与 Python
 
 成本与限制：引擎发出的每一次模型调用都会计量，`/cost` 显示估算的花费，一次运行可以按金额、token、时间或轮数设上限。Agent 反复发出同样的调用却没有进展时，会先收到警告，然后被停止。`seawall -p` 会在输出里报告停止原因、用量和成本；如果是限制导致提前结束，退出码为 2。价格属于配置项（内置的价格表只是近似值，覆盖的模型也不多）；给一个不知道价格的模型设金额预算时，Seawall 会直接拒绝，而不是忽略这个预算。细节见 [docs/limits-and-cost.md](docs/limits-and-cost.md)。
 
+容器：`deploy/` 把一个用户的 `seawall serve` 关进一个封闭的容器：没有特权，CPU 和内存有上限，网络只能访问名单里的少数几个地址。细节见 [docs/container.md](docs/container.md)。
+
 追踪：每个会话都会为每次运行、每一轮、每次模型调用、每次工具调用、每次等待审批和每次压缩记录一个带时间的 span。`seawall trace show <session>` 把一次运行打印成树，并说明时间和钱花在了哪里（模型调用、工具、等待审批、压缩）。span 里只有耗时、次数和成本，不包含消息内容，除非你主动开启。细节见 [docs/tracing.md](docs/tracing.md)。
 
 权限：`default` 模式下，任何写入或执行命令的操作都要先询问；`plan` 模式禁止一切写入；`full_auto` 模式放行所有没有被明确拒绝的操作。凭据文件（`~/.ssh`、`~/.aws`、钥匙串等）和 `critical` 级别的命令（`rm -rf ~`、反弹 shell 等）在任何模式下都会被拒绝。需要审批但没有人可以询问的调用（比如在 `seawall -p` 或子 Agent 里），会被拒绝而不是放行。每一次决策都会写入哈希链审计日志。细节、保证和局限见 [docs/permissions-and-audit.md](docs/permissions-and-audit.md)。

@@ -1,0 +1,20 @@
+# Where a user's container may connect to, over HTTPS only. One host per line; a leading dot also
+# allows every host below it, so use one only for a domain where strangers cannot get a name.
+# Rebuild after a change:  docker compose up -d --build gate
+
+# DeepSeek
+api.deepseek.com
+
+# Qwen (Alibaba Cloud Model Studio): the shared address and the per-workspace ones that replace it
+dashscope.aliyuncs.com
+.cn-beijing.maas.aliyuncs.com
+
+# GLM (Zhipu)
+open.bigmodel.cn
+
+# Python packages
+pypi.org
+files.pythonhosted.org
+
+# JavaScript packages
+registry.npmjs.org

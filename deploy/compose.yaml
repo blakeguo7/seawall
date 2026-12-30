@@ -1,0 +1,74 @@
+# One user's Seawall, closed in. See docs/container.md.
+#
+#   you ──> gate ──> seawall ──> gate ──> DeepSeek, Qwen, GLM, PyPI, npm
+#
+# "seawall" is only on the network "inside", which leads nowhere: "gate" is its one way in and its one
+# way out. For many users, the project seawall-gateway starts such a pair for each of them.
+name: seawall
+
+x-closed-in: &closed-in
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  seawall:
+    <<: *closed-in
+    image: ${SEAWALL_IMAGE:-seawall:local}
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    cpus: ${SEAWALL_CPUS:-1}
+    mem_limit: ${SEAWALL_MEMORY:-1g}
+    memswap_limit: ${SEAWALL_MEMORY:-1g}    # the same as the memory: no swap
+    pids_limit: 256
+    ulimits: {core: 0, nofile: 4096}
+    tmpfs: ["/tmp:size=256m,mode=1777,nosuid,nodev"]    # counts towards the memory
+    volumes:
+      - files:/home/agent
+      - state:/state
+    networks: [inside]
+    depends_on:
+      gate: {condition: service_healthy}
+    stop_grace_period: 40s    # a running task is interrupted and saved first
+    environment:
+      SEAWALL_SERVER_TOKEN: ${SEAWALL_SERVER_TOKEN:?set it in deploy/.env, see .env.example}
+      SEAWALL_PROFILE: openai-compatible
+      SEAWALL_BASE_URL: ${MODEL_BASE_URL:?set it in deploy/.env, see .env.example}
+      SEAWALL_MODEL: ${MODEL_NAME:?set it in deploy/.env, see .env.example}
+      SEAWALL_OPENAI_API_KEY: ${MODEL_API_KEY:-}
+      # Both spellings: curl, for one, reads only the lower-case http_proxy.
+      HTTPS_PROXY: http://gate:3128
+      https_proxy: http://gate:3128
+      HTTP_PROXY: http://gate:3128
+      http_proxy: http://gate:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+      SEAWALL_WEB_PROXY: http://gate:3128
+
+  gate:
+    <<: *closed-in
+    image: seawall-gate:local
+    build: {context: gate}
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 64
+    tmpfs: ["/tmp:size=16m,mode=1777,nosuid,nodev,noexec"]
+    networks: [inside, outside]
+    ports: ["127.0.0.1:${SEAWALL_PORT:-8765}:8765"]    # this machine only
+
+networks:
+  # No route out, no address of the host on it, and no forwarding of name lookups.
+  inside:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  outside: {}
+
+volumes:
+  files: {}    # /home/agent: the user's files and what the agent installs
+  state: {}    # /state: conversations, events and the audit log
