@@ -277,7 +277,7 @@ What the service does:
 
 What it does **not** do, so that nobody assumes it:
 
-- **No sandbox.** Tools run as the server's user. A client with `full_auto` (or an approving human) can run any command that user can. Run the server as an unprivileged user in a container or VM if the clients are not fully trusted.
+- **No sandbox.** Tools run as the server's user. A client with `full_auto` (or an approving human) can run any command that user can. If the clients are not fully trusted, run the server in a container of its own for each of them: [container.md](container.md) has one ready.
 - **One token, one tenant.** Any holder of the token can read, change and delete every session, and see every event and audit record.
 - **Sensitive data at rest.** The database holds conversations and tool outputs verbatim (the audit log redacts; the database does not). Protect the file (it is created 0600) and the data directory.
 - **No rate limiting** beyond the concurrency and queue bounds, and no per-client quotas. That includes disk space: each upload has a size limit, but their number does not.

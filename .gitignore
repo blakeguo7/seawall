@@ -34,5 +34,4 @@ react_tui_smoke.txt
 # OS
 .DS_Store
 Thumbs.db
-uv.lock
 .eval-runs/

@@ -1,0 +1,28 @@
+# Two protections that only a Linux server can give. Add this file to the first one there:
+#
+#   docker compose -f compose.yaml -f compose.server.yaml up -d --build --wait
+#
+# 1. gVisor (runtime "runsc"): the container gets a kernel of its own, written in Go, instead of
+#    sharing the server's. Install it first: https://gvisor.dev/docs/user_guide/install/
+# 2. Disk limits: Docker can cap a volume only if its data directory (/var/lib/docker) is on XFS
+#    mounted with the option "pquota". Elsewhere it refuses to create the volume.
+services:
+  seawall:
+    runtime: runsc
+    # gVisor has its own network stack and cannot ask Docker's name server, so the one name the
+    # container needs is written into its hosts file.
+    extra_hosts: ["gate:${SEAWALL_GATE_IP:-10.231.77.2}"]
+  gate:
+    networks:
+      inside: {ipv4_address: "${SEAWALL_GATE_IP:-10.231.77.2}"}
+
+networks:
+  inside:
+    ipam:
+      config: [{subnet: "${SEAWALL_SUBNET:-10.231.77.0/24}"}]
+
+volumes:
+  files:
+    driver_opts: {size: "${SEAWALL_FILES_SIZE:-5g}"}
+  state:
+    driver_opts: {size: "${SEAWALL_STATE_SIZE:-1g}"}
