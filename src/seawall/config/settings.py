@@ -683,23 +683,25 @@ class Settings(BaseModel):
             }
         )
 
-    def sync_active_profile_from_flat_fields(self) -> Settings:
+    def sync_active_profile_from_flat_fields(self, *, loaded: bool = False) -> Settings:
         """Fold legacy flat provider fields back into the active profile.
 
         This preserves compatibility for callers that still construct `Settings`
         by setting top-level `provider` / `api_format` / `base_url` / `model`
         directly before the profile layer is used everywhere.
+
+        When ``SEAWALL_PROFILE`` picked the profile, the flat fields may describe a different one
+        (the settings file's), so the profile is left as it is. ``loaded=True`` says they do not:
+        they come from :func:`load_settings`, which projects the active profile onto them and then
+        lays the environment over it.
         """
         profile_name, profile = self.resolve_profile()
-        profile_from_env = bool(os.environ.get("SEAWALL_PROFILE"))
-        flat_profile_fields_match_profile = profile_from_env or (
-            (self.provider or "").strip() == profile.provider
-            and (self.api_format or "").strip() == profile.api_format
-            and self.base_url == profile.base_url
-        )
-        next_provider = profile.provider if flat_profile_fields_match_profile else (self.provider or "").strip() or profile.provider
-        next_api_format = profile.api_format if flat_profile_fields_match_profile else (self.api_format or "").strip() or profile.api_format
-        next_base_url = profile.base_url if flat_profile_fields_match_profile else (self.base_url if self.base_url is not None else profile.base_url)
+        if os.environ.get("SEAWALL_PROFILE") and not loaded:
+            next_provider, next_api_format, next_base_url = profile.provider, profile.api_format, profile.base_url
+        else:
+            next_provider = (self.provider or "").strip() or profile.provider
+            next_api_format = (self.api_format or "").strip() or profile.api_format
+            next_base_url = self.base_url if self.base_url is not None else profile.base_url
         next_context_window_tokens = (
             self.context_window_tokens
             if self.context_window_tokens is not None
@@ -898,10 +900,10 @@ class Settings(BaseModel):
                 return switched
             return (
                 switched.model_copy(update=remaining_profile_updates)
-                .sync_active_profile_from_flat_fields()
+                .sync_active_profile_from_flat_fields(loaded=True)
                 .materialize_active_profile()
             )
-        return merged.sync_active_profile_from_flat_fields().materialize_active_profile()
+        return merged.sync_active_profile_from_flat_fields(loaded=True).materialize_active_profile()
 
 
 def normalize_tool_names(values: Any) -> list[str]:
