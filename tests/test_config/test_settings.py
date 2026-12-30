@@ -191,6 +191,89 @@ class TestSettings:
         assert s.base_url == "https://anthropic-relay.example.com"
 
 
+class TestProfileFromTheEnvironment:
+    """``SEAWALL_PROFILE`` with the other ``SEAWALL_*`` provider variables, as a container is configured."""
+
+    ADDRESS = "http://model.internal:9000/v1"
+
+    def settings_file(self, tmp_path: Path, **profile) -> Path:
+        path = tmp_path / "settings.json"
+        fields = dict(label="Gateway", provider="openai", api_format="openai", auth_source="openai_api_key",
+                      default_model="m", base_url="https://gateway.example/v1")
+        saved = Settings(active_profile="claude-api", profiles={"gateway": ProviderProfile(**{**fields, **profile})})
+        path.write_text(saved.materialize_active_profile().model_dump_json(), encoding="utf-8")
+        return path
+
+    @pytest.mark.parametrize("file_exists", [False, True])
+    def test_the_address_from_the_environment_is_used(self, tmp_path, monkeypatch, file_exists):
+        monkeypatch.setenv("SEAWALL_PROFILE", "openai-compatible")
+        monkeypatch.setenv("SEAWALL_BASE_URL", self.ADDRESS)
+        path = self.settings_file(tmp_path) if file_exists else tmp_path / "none.json"
+        settings = load_settings(path)
+        assert settings.base_url == self.ADDRESS
+        for overrides in ({}, {"max_total_tokens": 9}, {"model": "some-model"}):  # what starting a session does
+            merged = settings.merge_cli_overrides(**overrides)
+            assert merged.base_url == self.ADDRESS, overrides
+        assert merged.model == "some-model"
+
+    @pytest.mark.parametrize("chosen", [True, False], ids=["with SEAWALL_PROFILE", "without"])
+    @pytest.mark.parametrize("variable", ["SEAWALL_BASE_URL", "OPENAI_BASE_URL"])
+    def test_a_session_connects_to_it(self, tmp_path, monkeypatch, variable, chosen):
+        """The client a session gets, not only the settings: the key must not go to another address."""
+        from seawall.ui.runtime import _resolve_api_client_from_settings
+
+        path = tmp_path / "settings.json"
+        if chosen:
+            monkeypatch.setenv("SEAWALL_PROFILE", "openai-compatible")
+        else:
+            path.write_text(Settings(active_profile="openai-compatible").materialize_active_profile().model_dump_json())
+        monkeypatch.setenv(variable, self.ADDRESS)
+        monkeypatch.setenv("OPENAI_API_KEY", "a-key")
+        client = _resolve_api_client_from_settings(load_settings(path).merge_cli_overrides())
+        assert str(client._client.base_url).rstrip("/") == self.ADDRESS
+
+    def test_saving_settings_does_not_write_the_environments_address_to_disk(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SEAWALL_PROFILE", "openai-compatible")
+        monkeypatch.setenv("SEAWALL_BASE_URL", self.ADDRESS)
+        path = tmp_path / "settings.json"
+        save_settings(load_settings(path), path)
+        assert self.ADDRESS not in path.read_text()
+
+    def test_it_also_replaces_the_address_a_profile_has(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SEAWALL_PROFILE", "gateway")
+        path = self.settings_file(tmp_path)
+        assert load_settings(path).merge_cli_overrides(model="x").base_url == "https://gateway.example/v1"
+        monkeypatch.setenv("SEAWALL_BASE_URL", self.ADDRESS)
+        assert load_settings(path).merge_cli_overrides(model="x").base_url == self.ADDRESS
+
+    def test_the_provider_and_api_format_from_the_environment_are_used(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SEAWALL_PROFILE", "claude-api")
+        monkeypatch.setenv("SEAWALL_PROVIDER", "openai")
+        monkeypatch.setenv("SEAWALL_API_FORMAT", "openai")
+        merged = load_settings(tmp_path / "none.json").merge_cli_overrides(model="x")
+        assert (merged.provider, merged.api_format) == ("openai", "openai")
+
+    def test_a_command_line_option_beats_the_environment(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SEAWALL_PROFILE", "openai-compatible")
+        monkeypatch.setenv("SEAWALL_BASE_URL", self.ADDRESS)
+        merged = load_settings(tmp_path / "none.json").merge_cli_overrides(base_url="https://cli.example/v1")
+        assert merged.base_url == "https://cli.example/v1"
+
+    def test_the_files_own_active_profile_does_not_leak_into_the_chosen_one(self, tmp_path, monkeypatch):
+        path = self.settings_file(tmp_path)
+        saved = Settings.model_validate_json(path.read_text())  # flat fields describe claude-api
+        monkeypatch.setenv("SEAWALL_PROFILE", "gateway")
+        synced = saved.model_copy(update={"active_profile": "gateway"}).sync_active_profile_from_flat_fields()
+        profile = synced.resolve_profile()[1]
+        assert (profile.provider, profile.base_url) == ("openai", "https://gateway.example/v1")
+
+    def test_switching_to_another_profile_leaves_the_environments_address_behind(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SEAWALL_PROFILE", "openai-compatible")
+        monkeypatch.setenv("SEAWALL_BASE_URL", self.ADDRESS)
+        switched = load_settings(self.settings_file(tmp_path)).merge_cli_overrides(active_profile="gateway", model="x")
+        assert switched.base_url == "https://gateway.example/v1"
+
+
 class TestLoadSaveSettings:
     def test_load_missing_file_returns_defaults(self, tmp_path: Path, monkeypatch):
         monkeypatch.delenv("SEAWALL_ANTHROPIC_API_KEY", raising=False)

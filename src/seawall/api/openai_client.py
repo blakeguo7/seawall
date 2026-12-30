@@ -275,6 +275,8 @@ class OpenAICompatibleClient:
         if timeout is not None:
             kwargs["timeout"] = timeout
         self._client = AsyncOpenAI(**kwargs)
+        self._ask_for_usage = True
+        self._warned_no_usage = False
 
     async def close(self) -> None:
         """Close the underlying HTTP client."""
@@ -321,16 +323,10 @@ class OpenAICompatibleClient:
             "model": request.model,
             "messages": openai_messages,
             "stream": True,
-            "stream_options": {"include_usage": True},
         }
         params.update(_token_limit_param_for_model(request.model, request.max_tokens))
         if openai_tools:
             params["tools"] = openai_tools
-            # Some providers (Kimi) error on empty reasoning_content in
-            # tool-call follow-ups.  Omit the entire stream_options key if
-            # tools are present – avoids triggering model-side thinking mode
-            # that requires reasoning_content on every assistant message.
-            params.pop("stream_options", None)
 
         # Collect full response while streaming text deltas
         collected_content = ""
@@ -341,7 +337,7 @@ class OpenAICompatibleClient:
         # Buffer to strip inline <think>…</think> blocks across streaming chunks.
         _think_buf = ""
 
-        stream = await self._client.chat.completions.create(**params)
+        stream = await self._open_stream(params)
         async for chunk in stream:
             if not chunk.choices:
                 # Usage-only chunk (some providers send this at the end)
@@ -418,6 +414,13 @@ class OpenAICompatibleClient:
         if collected_reasoning:
             final_message._reasoning = collected_reasoning  # type: ignore[attr-defined]
 
+        if not usage_data and not self._warned_no_usage:
+            self._warned_no_usage = True
+            log.warning(
+                "%s sent no token usage: its calls count as 0 tokens, so token and cost limits do not hold",
+                request.model,
+            )
+
         yield ApiMessageCompleteEvent(
             message=final_message,
             usage=UsageSnapshot(
@@ -427,6 +430,26 @@ class OpenAICompatibleClient:
             ),
             stop_reason=finish_reason,
         )
+
+    async def _open_stream(self, params: dict[str, Any]) -> Any:
+        """Start a streamed completion, asking the provider to report token usage at its end.
+
+        Without the question most providers send no usage, every call counts as 0 tokens, and token
+        and cost limits never trigger. A few endpoints refuse the question itself: those are asked
+        again without it, and not asked any more once that has worked.
+        """
+        create = self._client.chat.completions.create
+        if not self._ask_for_usage:
+            return await create(**params)
+        try:
+            return await create(**params, stream_options={"include_usage": True})
+        except Exception as exc:
+            if not _refuses_usage_question(exc):
+                raise
+            stream = await create(**params)
+            self._ask_for_usage = False
+            log.warning("the endpoint does not accept stream_options, so it may not report token usage: %s", exc)
+            return stream
 
     @staticmethod
     def _is_retryable(exc: Exception) -> bool:
@@ -446,6 +469,18 @@ class OpenAICompatibleClient:
         if status == 429:
             return RateLimitFailure(msg)
         return RequestFailure(msg)
+
+
+def _refuses_usage_question(exc: Exception) -> bool:
+    """Whether a request was refused because of ``stream_options``.
+
+    ``reasoning_content`` is here for Kimi, which has been seen to complain about that field in
+    tool-call follow-ups only when ``stream_options`` was sent.
+    """
+    if getattr(exc, "status_code", None) not in {400, 422}:
+        return False
+    message = str(exc).lower()
+    return any(name in message for name in ("stream_options", "include_usage", "reasoning_content"))
 
 
 # Matches complete <think>…</think> blocks (DOTALL so newlines are included).

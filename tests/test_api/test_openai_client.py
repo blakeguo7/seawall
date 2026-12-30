@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from seawall.api.client import ApiMessageRequest
+from seawall.api.errors import RequestFailure
 from seawall.api.openai_client import (
     OpenAICompatibleClient,
     _convert_assistant_message,
@@ -358,6 +359,94 @@ class TestStreamMessageTokenParams:
         assert fake_sdk.chat.completions.last_kwargs is not None
         assert "max_tokens" in fake_sdk.chat.completions.last_kwargs
         assert "max_completion_tokens" not in fake_sdk.chat.completions.last_kwargs
+
+
+class _Refusal(Exception):
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class _PickyCompletions(_FakeCompletions):
+    """An endpoint that refuses requests carrying ``stream_options``."""
+
+    def __init__(self, refusal: Exception, *, always: bool = False) -> None:
+        super().__init__()
+        self.refusal, self.always = refusal, always
+        self.asked: list[bool] = []
+
+    async def create(self, **kwargs):
+        self.asked.append("stream_options" in kwargs)
+        if self.always or "stream_options" in kwargs:
+            raise self.refusal
+        return await super().create(**kwargs)
+
+
+class TestTokenUsageIsRequested:
+    """Providers report usage only when asked; an unasked call would count as 0 tokens."""
+
+    TOOL = {"name": "read_file", "description": "Read", "input_schema": {"type": "object", "properties": {}}}
+
+    def request(self, **fields) -> ApiMessageRequest:
+        return ApiMessageRequest(model="m", messages=[ConversationMessage.from_user_text("hi")], **fields)
+
+    def client(self, completions) -> OpenAICompatibleClient:
+        client = OpenAICompatibleClient(api_key="test-key")
+        client._client = _FakeOpenAIClient()
+        client._client.chat.completions = completions
+        return client
+
+    async def usage(self, client: OpenAICompatibleClient, **fields) -> tuple[int, int]:
+        events = [event async for event in client.stream_message(self.request(**fields))]
+        return events[-1].usage.input_tokens, events[-1].usage.output_tokens
+
+    @pytest.mark.parametrize("tools", [[], [TOOL]], ids=["without tools", "with tools"])
+    async def test_every_call_asks_for_usage(self, tools):
+        completions = _FakeCompletions()
+        assert await self.usage(self.client(completions), tools=tools) == (11, 7)
+        assert completions.last_kwargs["stream_options"] == {"include_usage": True}
+
+    @pytest.mark.parametrize("refusal", [
+        _Refusal(400, "Unknown parameter: 'stream_options'"),
+        _Refusal(422, "include_usage: extra fields not permitted"),
+        _Refusal(400, "reasoning_content is missing in assistant tool call message"),
+    ])
+    async def test_an_endpoint_that_refuses_the_question_is_asked_without_it_from_then_on(self, refusal, caplog):
+        completions = _PickyCompletions(refusal)
+        client = self.client(completions)
+        await self.usage(client, tools=[self.TOOL])
+        await self.usage(client, tools=[self.TOOL])
+        assert completions.asked == [True, False, False]
+        assert "may not report token usage" in caplog.text
+
+    async def test_a_refusal_with_another_cause_is_not_blamed_on_the_question(self):
+        completions = _PickyCompletions(_Refusal(400, "context length exceeded"), always=True)
+        with pytest.raises(RequestFailure, match="context length"):
+            await self.usage(self.client(completions))
+        assert completions.asked == [True]
+
+        # refused either way: the question was not the cause, so the next call asks again
+        completions = _PickyCompletions(_Refusal(400, "reasoning_content is missing"), always=True)
+        client = self.client(completions)
+        for _ in range(2):
+            with pytest.raises(RequestFailure):
+                await self.usage(client)
+        assert completions.asked == [True, False, True, False]
+
+    async def test_a_provider_that_sends_no_usage_is_reported_once(self, caplog):
+        class Silent(_FakeCompletions):
+            async def create(self, **kwargs):
+                async def _stream():
+                    chunk = _FakeChunk()
+                    chunk.usage = None
+                    yield chunk
+
+                return _stream()
+
+        client = self.client(Silent())
+        assert await self.usage(client) == (0, 0)
+        await self.usage(client)
+        assert caplog.text.count("sent no token usage") == 1
 
 
 class TestStripThinkBlocks:

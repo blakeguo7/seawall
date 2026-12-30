@@ -170,9 +170,12 @@ class RuntimeBundle:
 
 
 def _resolve_api_client_from_settings(settings) -> SupportsStreamingMessages:
-    """Build the appropriate API client for the resolved settings."""
-    # Ensure profile fields (base_url, model, api_format) are projected to settings
-    settings = settings.materialize_active_profile()
+    """Build the API client for the session's effective settings.
+
+    They come from ``load_settings().merge_cli_overrides(...)`` and are used as they are. Projecting
+    the active profile onto them once more would replace an address given in the environment with the
+    profile's own, and send the API key there.
+    """
 
     def _safe_resolve_auth():
         try:
