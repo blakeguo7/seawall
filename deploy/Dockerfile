@@ -46,5 +46,6 @@ EXPOSE 8765
 HEALTHCHECK --interval=15s --timeout=4s --start-period=20s --start-interval=1s \
     CMD ["curl", "-fsS", "--noproxy", "*", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"]
 ENTRYPOINT ["/opt/seawall/bin/seawall", "serve", "--host", "0.0.0.0", "--workspace", "/home/agent/workspace"]
-# One task at a time, at most 100 model calls per message, events kept for 30 days.
-CMD ["--max-concurrent-runs", "1", "--max-loaded-sessions", "4", "--max-turns", "100", "--keep-events-days", "30"]
+# One task at a time, at most 100 model calls per message, events kept for 30 days. Sessions may run
+# without approvals: what holds the agent in is the container, not somebody who reads every command.
+CMD ["--allow-full-auto", "--max-concurrent-runs", "1", "--max-loaded-sessions", "4", "--max-turns", "100", "--keep-events-days", "30"]

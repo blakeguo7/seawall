@@ -3,13 +3,13 @@
 `seawall serve` runs an agent's commands with the server's own privileges. That is fine on your own machine and not when a stranger is at the other end. The files in `deploy/` close one user's Seawall in, so that whatever the agent or its user does stays in that one container.
 
 ```
-you ──> gate ──> seawall ──> gate ──> DeepSeek, Qwen, GLM, PyPI, npm
+you ──> gate ──> seawall ──> gate ──> the model, and the web
 ```
 
 | Container | What it is |
 | --- | --- |
 | `seawall` | The HTTP service and the tools an agent needs: Python, Node.js, git, ripgrep, curl. |
-| `gate` | The only way in and the only way out ([gate.py](../deploy/gate/gate.py)). In: it passes requests on, from this machine only. Out: it is a small proxy that knows a short list of hosts. |
+| `gate` | The only way in and the only way out ([gate.py](../deploy/gate/gate.py)). In: it passes requests on, from this machine only. Out: it is a small proxy that never leads to an internal address. It also keeps the API key and adds it to the requests to the model. |
 
 ## Trying it
 
@@ -47,20 +47,29 @@ The two volumes are separate so that a user who fills one with files does not st
 | Model calls per message | 100 | `CMD` in the Dockerfile |
 | Events | deleted after 30 days | `CMD` in the Dockerfile |
 
+## No questions asked
+
+Sessions in the container may use the permission mode `full_auto`, in which the agent does not ask before each command. What holds it in is the container, not somebody who reads every command. Calls labelled `critical` are still refused in every mode. Take `--allow-full-auto` out of the `CMD` in the Dockerfile to leave only `default` and `plan`.
+
 ## The network
 
-The container is on a network that leads nowhere: it has no route out, no address of the host, and no forwarding of name lookups (a lookup can carry data out). What it has is the address of `gate`, which lets a connection through only if
+The container is on a network that leads nowhere: it has no route out, no address of the host, and no forwarding of name lookups. What it has is the address of `gate`, which offers two ways on.
 
-1. it is HTTPS on port 443;
-2. the host is in [allowlist.txt](../deploy/gate/allowlist.txt);
-3. the host does not resolve to an internal address, such as the server's own network or `169.254.169.254`, where cloud machines hand out credentials;
-4. the TLS greeting names that same host. Sites on a shared CDN could otherwise be reached through a tunnel to an allowed one.
+**To the model.** Seawall sends its requests to the gate without a key. The gate adds the key and passes them on to the provider, for chat requests only. So the key is not in the container, and a command that the agent was talked into running can neither read it nor give it away.
 
-To allow another host, add it to `allowlist.txt` and run `docker compose up -d --build gate`, or name it in the gate's environment variable `GATE_EXTRA_HOSTS`. Prefer whole host names. A leading dot opens every name below a domain, which is wrong wherever strangers can get one (storage buckets, site hosting).
+**To the web.** How far this leads is `NETWORK` in `deploy/.env`:
+
+| | `open` (default) | `list` |
+| --- | --- | --- |
+| Where to | every public host | the hosts in [allowlist.txt](../deploy/gate/allowlist.txt) and `EXTRA_HOSTS` |
+| Ports | 443 and 80: no mail, no SSH | 443 only |
+| The TLS greeting must name the same host | no | yes: sites on a shared CDN could otherwise be reached through a tunnel to a listed one |
+
+Neither leads to an internal address: not to the server's own network, nor to `169.254.169.254`, where cloud machines hand out credentials. The gate looks the host up itself and connects to the address it has checked.
 
 A refused connection gets `403` with the reason in the status line, so the agent can see why. Every connection is logged with its host: `docker compose logs gate`.
 
-The `web_search` tool does not work with this list, and `web_fetch` works for the listed hosts only.
+In a list, prefer whole host names. A leading dot opens every name below a domain, which is wrong wherever strangers can get one (storage buckets, site hosting).
 
 ## On a Linux server
 
@@ -86,7 +95,8 @@ It builds the images, starts them under a name of its own, tries to get out in t
 
 ## What it does not do
 
-- **It does not hide the user's key from the user's agent.** The key and the server token are in the container's environment, and a command can print them. Each user brings their own key and has a container of their own, so nobody sees another's; and the list of hosts leaves few places to send it.
-- **It cannot see what is sent to an allowed host.** npm and PyPI are also places to publish to, so someone who gets the agent to run their code could send data out through them. Take them off the list if that matters more than installing packages.
+- **It does not keep the user's files secret from the web.** On an open network, a web page that talks the agent into it (prompt injection) can have it send files from the workspace anywhere. Use `list` for work that must not leak; even then, npm and PyPI are places to publish to as well.
+- **It cannot stop the agent from using up the user's tokens.** The key is out of reach, but the model is not. `--max-turns` bounds one message.
+- **It does not judge what the agent does on the web.** Traffic leaves from your server's address, so complaints about misuse come to you. Know whom you let in.
 - **The audit log is only as safe as the container.** Commands run as the same user as the service and can change files in `/state`.
 - **It is one user.** Accounts, one container per person and starting and stopping them belong to the gateway, a project of its own (`seawall-gateway`).

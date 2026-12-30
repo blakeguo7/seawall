@@ -1,4 +1,4 @@
-# Where a user's container may connect to, over HTTPS only. One host per line; a leading dot also
+# Where a user's container may connect to when GATE_NETWORK is "list", over HTTPS only. One host per line; a leading dot also
 # allows every host below it, so use one only for a domain where strangers cannot get a name.
 # Rebuild after a change:  docker compose up -d --build gate
 

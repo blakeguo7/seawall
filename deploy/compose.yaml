@@ -1,6 +1,6 @@
 # One user's Seawall, closed in. See docs/container.md.
 #
-#   you ──> gate ──> seawall ──> gate ──> DeepSeek, Qwen, GLM, PyPI, npm
+#   you ──> gate ──> seawall ──> gate ──> the model, and the web
 #
 # "seawall" is only on the network "inside", which leads nowhere: "gate" is its one way in and its one
 # way out. For many users, the project seawall-gateway starts such a pair for each of them.
@@ -37,16 +37,16 @@ services:
     environment:
       SEAWALL_SERVER_TOKEN: ${SEAWALL_SERVER_TOKEN:?set it in deploy/.env, see .env.example}
       SEAWALL_PROFILE: openai-compatible
-      SEAWALL_BASE_URL: ${MODEL_BASE_URL:?set it in deploy/.env, see .env.example}
+      SEAWALL_BASE_URL: http://gate:8766/v1    # the gate adds the key and passes it on to the provider
       SEAWALL_MODEL: ${MODEL_NAME:?set it in deploy/.env, see .env.example}
-      SEAWALL_OPENAI_API_KEY: ${MODEL_API_KEY:-}
+      SEAWALL_OPENAI_API_KEY: kept-by-the-gate
       # Both spellings: curl, for one, reads only the lower-case http_proxy.
       HTTPS_PROXY: http://gate:3128
       https_proxy: http://gate:3128
       HTTP_PROXY: http://gate:3128
       http_proxy: http://gate:3128
-      NO_PROXY: localhost,127.0.0.1
-      no_proxy: localhost,127.0.0.1
+      NO_PROXY: localhost,127.0.0.1,gate
+      no_proxy: localhost,127.0.0.1,gate
       SEAWALL_WEB_PROXY: http://gate:3128
 
   gate:
@@ -59,6 +59,11 @@ services:
     pids_limit: 64
     tmpfs: ["/tmp:size=16m,mode=1777,nosuid,nodev,noexec"]
     networks: [inside, outside]
+    environment:
+      GATE_NETWORK: ${NETWORK:-open}
+      GATE_EXTRA_HOSTS: ${EXTRA_HOSTS:-}
+      GATE_MODEL_URL: ${MODEL_BASE_URL:?set it in deploy/.env, see .env.example}
+      GATE_MODEL_KEY: ${MODEL_API_KEY:-}
     ports: ["127.0.0.1:${SEAWALL_PORT:-8765}:8765"]    # this machine only
 
 networks:
