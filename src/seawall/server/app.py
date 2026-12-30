@@ -19,8 +19,8 @@ from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.requests import ClientDisconnect, Request
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from seawall.config import load_settings
 from seawall.server.config import ConfigError, ServerConfig, is_loopback
 from seawall.server.errors import ApiError
+from seawall.server.files import WorkspaceFiles
 from seawall.server.manager import ClientFactory, RunHandle, SessionManager
 from seawall.server.schemas import ApprovalIn, MessageIn, SessionSpec
 from seawall.server.store import EventRow, SessionStore
@@ -128,6 +129,15 @@ def _manager(request: Request) -> SessionManager:
 def _config(request: Request) -> ServerConfig:
     config: ServerConfig = request.app.state.config
     return config
+
+
+def _files(request: Request) -> WorkspaceFiles:
+    files: WorkspaceFiles = request.app.state.files
+    return files
+
+
+def _flag(request: Request, name: str) -> bool:
+    return request.query_params.get(name, "").lower() in {"1", "true", "yes"}
 
 
 async def _read_json(request: Request, *, required: bool = True) -> Any:
@@ -263,7 +273,7 @@ async def post_message(request: Request) -> Response:
     run = await manager.submit(session_id, message.text)
     if "text/event-stream" in request.headers.get("accept", ""):
         return _sse(request, manager.stream_events(session_id, run.seq_before, until_run=run.id))
-    if request.query_params.get("wait", "").lower() in {"1", "true", "yes"}:
+    if _flag(request, "wait"):
         await run.done.wait()
         return JSONResponse(run.result)
     accepted = _run_accepted(run)
@@ -333,6 +343,37 @@ async def get_audit(request: Request) -> Response:
     return JSONResponse(result)
 
 
+async def list_files(request: Request) -> Response:
+    return JSONResponse(await _files(request).list(request.query_params.get("path", "")))
+
+
+def _file_path(request: Request) -> str:
+    path = request.query_params.get("path")
+    if not path:
+        raise ApiError(400, "bad_parameter", "path is required")
+    return path
+
+
+async def download_file(request: Request) -> Response:
+    path = await _files(request).open_for_download(_file_path(request))
+    # Always a download, never a page: the file may be HTML that the agent or a stranger wrote.
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
+
+async def upload_file(request: Request) -> Response:
+    """Store the request body as a file. ``201`` for a new file, ``200`` for a replaced one."""
+    files = _files(request)
+    path = _file_path(request)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > files.max_file_bytes:
+        raise files.too_large()
+    try:
+        entry, created = await files.save(path, request.stream(), overwrite=_flag(request, "overwrite"))
+    except ClientDisconnect as exc:
+        raise ApiError(400, "upload_cut_off", "the connection closed before the whole file arrived") from exc
+    return JSONResponse(entry, status_code=201 if created else 200)
+
+
 # --- errors -----------------------------------------------------------------------------------
 
 
@@ -389,6 +430,9 @@ def create_app(config: ServerConfig, *, client_factory: ClientFactory | None = N
     routes = [
         Route("/healthz", health),
         Route(f"{API}/status", server_status),
+        Route(f"{API}/files", list_files, methods=["GET"]),
+        Route(f"{API}/files/content", download_file, methods=["GET"]),
+        Route(f"{API}/files/content", upload_file, methods=["PUT"]),
         Route(f"{API}/sessions", create_session, methods=["POST"]),
         Route(f"{API}/sessions", list_sessions, methods=["GET"]),
         Route(sessions, get_session, methods=["GET"]),
@@ -415,4 +459,5 @@ def create_app(config: ServerConfig, *, client_factory: ClientFactory | None = N
     )
     app.state.config = config
     app.state.manager = manager
+    app.state.files = WorkspaceFiles(config.workspace_root, max_file_bytes=config.max_file_bytes)
     return app

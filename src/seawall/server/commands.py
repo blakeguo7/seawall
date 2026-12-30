@@ -32,6 +32,8 @@ def serve(
     max_seconds: float | None = typer.Option(None, "--max-seconds", help="Cap on one run's time as a session limit; also its default"),
     max_turns: int | None = typer.Option(None, "--max-turns", help="Cap on a run's model turns; also its default"),
     max_message_chars: int = typer.Option(100_000, "--max-message-chars", help="Longest message a client may send"),
+    max_file_mb: float = typer.Option(50.0, "--max-file-mb", help="Largest file a client may upload, in megabytes"),
+    keep_events_days: float | None = typer.Option(None, "--keep-events-days", help="Delete events older than this many days (default: keep them until their session is deleted)"),
     approval_timeout: float = typer.Option(300.0, "--approval-timeout", help="Seconds before an unanswered approval request is refused"),
     run_timeout: float = typer.Option(3600.0, "--run-timeout", help="Hard limit in seconds on one run"),
     log_level: str = typer.Option("info", "--log-level", help="debug, info, warning or error"),
@@ -54,6 +56,8 @@ def serve(
         max_loaded_sessions=max_loaded_sessions,
         max_sessions=max_sessions,
         max_message_chars=max_message_chars,
+        max_file_bytes=int(max_file_mb * 1024 * 1024),
+        keep_events_days=keep_events_days,
         approval_timeout_seconds=approval_timeout,
         run_timeout_seconds=run_timeout,
         allow_full_auto=allow_full_auto,
@@ -108,6 +112,8 @@ def _banner(config: ServerConfig) -> str:
     ]
     if caps:
         lines.append(f"  session caps  {', '.join(caps)}")
+    if config.keep_events_days is not None:
+        lines.append(f"  events      deleted after {config.keep_events_days:g} days")
     if config.allow_full_auto:
         lines.append("  WARNING     clients may run tools without approval (--allow-full-auto)")
     lines.append("  note        tools run with this process's privileges; there is no sandbox")

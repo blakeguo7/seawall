@@ -41,7 +41,10 @@ class ServerConfig:
     max_loaded_sessions: int = 16  # live runtimes kept in memory; idle ones are saved and closed
     max_sessions: int = 1000
     max_message_chars: int = 100_000
+    max_file_bytes: int = 50 * 1024 * 1024  # largest file a client may upload
     max_pending_events: int = 1000  # events a run may have queued for the database writer
+    keep_events_days: float | None = None  # older events are deleted; None keeps them with their session
+    cleanup_interval_seconds: float = 3600.0  # how often to look for events that are too old
     lease_seconds: float = 60.0  # how long a process owns a session without renewing
     approval_timeout_seconds: float = 300.0  # an unanswered approval request is refused after this
     run_timeout_seconds: float = 3600.0  # hard wall-clock cap on one run
@@ -83,6 +86,7 @@ class ServerConfig:
             "max_loaded_sessions",
             "max_sessions",
             "max_message_chars",
+            "max_file_bytes",
             "max_pending_events",
         ):
             if getattr(self, name) < 1:
@@ -97,10 +101,11 @@ class ServerConfig:
             "run_timeout_seconds",
             "poll_seconds",
             "heartbeat_seconds",
+            "cleanup_interval_seconds",
         ):
             if getattr(self, name) <= 0:
                 raise ConfigError(f"{name} must be positive")
-        for name in ("max_budget_usd", "max_total_tokens", "max_seconds", "max_turns"):
+        for name in ("max_budget_usd", "max_total_tokens", "max_seconds", "max_turns", "keep_events_days"):
             value = getattr(self, name)
             if value is not None and value <= 0:
                 raise ConfigError(f"{name} must be positive")

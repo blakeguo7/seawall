@@ -51,6 +51,8 @@ seawall serve --workspace DIR [options]
 | `--max-sessions` | 1000 | Sessions the server stores. |
 | `--max-budget-usd`, `--max-total-tokens`, `--max-seconds`, `--max-turns` | none | Caps on what a session may ask for, and the defaults for sessions that ask for nothing. |
 | `--max-message-chars` | 100000 | Longest message accepted. |
+| `--max-file-mb` | 50 | Largest file a client may upload. |
+| `--keep-events-days` | keep all | Delete events older than this many days. See [Old events](#old-events). |
 | `--approval-timeout` | 300 | Seconds before an unanswered approval is refused. |
 | `--run-timeout` | 3600 | Hard wall-clock limit on one run. |
 | `--log-level` | `info` | |
@@ -92,6 +94,9 @@ All bodies are JSON (`Content-Type: application/json`). Errors have one shape, w
 | `GET /v1/sessions/{id}/approvals?status=` | Approval requests, optionally only `pending`. |
 | `POST /v1/sessions/{id}/approvals/{approval_id}` | Answer one: `{"approved": true, "note": "..."}`. |
 | `GET /v1/sessions/{id}/runs?limit=` | Recent runs with their status, stop reason and turns. |
+| `GET /v1/files?path=` | List a directory of the workspace; see [Files](#files). |
+| `GET /v1/files/content?path=` | Download a file. |
+| `PUT /v1/files/content?path=&overwrite=` | Upload a file: the request body is its content. |
 | `GET /v1/sessions/{id}/audit?tool=&decision=&min_risk=&limit=` | The session's audit records (the newest `limit`), with the result of checking the hash chain. |
 
 ### Creating a session
@@ -171,7 +176,15 @@ Query parameters: `after=N` (only events after number `N`; the `Last-Event-ID` h
 
 **Resuming.** Events are written to the database before they are sent, and every subscriber is just a cursor into that table. A client that lost its connection reconnects with the last id it saw and gets exactly what it missed; a slow client cannot slow the agent or lose events, because nothing is buffered per client. The grouping of `assistant.delta` pieces is decided when they are stored, so a resumed stream can group the same text differently from what a live one showed; the text is the same, and `assistant.message` carries the whole turn.
 
-Events are kept until the session is deleted.
+#### Old events
+
+Events are kept until the session is deleted, unless the server was started with `--keep-events-days`. It then deletes events older than that when it starts and every hour after. What stays:
+
+- the conversation (`GET .../messages`), the usage and cost, the runs and approvals, and the audit log;
+- everything of a session that has a run in progress;
+- the last event of every session, so that numbers carry on and none is used twice.
+
+A stream that asks for deleted events starts at the oldest one that is left, and one that waits for a run whose events are gone (`until_run`) ends at once. The space is reused for new events, so the database file stops growing, but it does not shrink.
 
 ### Approvals
 
@@ -189,6 +202,28 @@ curl -s -X POST "$B/v1/sessions/$SID/approvals/9f2c1d7a3b40" -H "$T" \
 An approval ends as `approved`, `denied`, `timed_out` (nobody answered within `--approval-timeout`; the call is refused), `cancelled` (the run was interrupted while waiting) or `expired` (the server restarted while it was waiting). Answering twice gives `409 already_resolved`. An approval can only be answered by the server that is running the session (`409 not_pending_here` from another one).
 
 Calls labelled `critical` are not asked about: they are refused in every mode. The model sees the refusal as the tool's result and can try something else.
+
+### Files
+
+A client on another machine uses these to hand over a project and to fetch the result. Paths are relative to the workspace root, not to a session's directory, so a project can be uploaded first and a session created in it afterwards.
+
+```bash
+curl -s -X PUT "$B/v1/files/content?path=demo/main.py" -H "$T" --data-binary @main.py
+# {"name": "main.py", "path": "demo/main.py", "type": "file", "size": 412, "modified_at": 1791349387.7}
+
+curl -s "$B/v1/files?path=demo" -H "$T"
+# {"path": "demo", "entries": [{"name": "main.py", ...}], "truncated": false}
+
+curl -s "$B/v1/files/content?path=demo/main.py" -H "$T" -o main.py
+```
+
+- **Upload**: the body is the file, byte for byte, up to `--max-file-mb` (`413 file_too_large`). Missing directories are created. A file that exists is kept (`409 file_exists`) unless the request says `overwrite=1`. The file appears under its name only once all of it has arrived. `201` for a new file, `200` for a replaced one.
+- **Download**: always sent as an attachment of type `application/octet-stream`, so that a browser saves it instead of running it. `Range` requests work.
+- **List**: directories first, at most 2,000 entries (`truncated` says whether there were more). `path` of an entry is what to ask for next. Things a client could not open are left out.
+
+A path must stay inside the workspace, after symlinks are followed (`403 path_outside_workspace`). Credential files (`.ssh`, `.netrc`, ...) and Seawall's own configuration and data directories are refused wherever they are (`403 path_protected`).
+
+An upload is the client's own act: it needs no approval and is not in the audit log, which records what the agent does.
 
 ### Interrupting
 
@@ -217,6 +252,7 @@ Slash commands are not available through the API (a message that starts with `/`
 | The model's provider fails | The run ends with `stop_reason: "error"`; the server carries on |
 | The server has no usable model credentials | Runs end with `error` ("no usable model credentials"); the server stays up |
 | The event log cannot be written (disk full) | The run ends with `error` |
+| An upload does not fit on the disk | `507 disk_full`; the file it was to replace is untouched |
 
 ## Operation
 
@@ -236,7 +272,7 @@ What the service does:
 
 - Requires a token (constant-time compare), or on loopback refuses anything that looks like it came from a web page.
 - Keeps clients away from credentials, the model endpoint and the sandbox settings, and bounds the working directory, the permission mode and every limit.
-- Reads request bodies with a size limit, validates every field, and never builds file paths from client input (session ids are generated, and a malformed id is a plain `404`).
+- Reads request bodies with a size limit and validates every field. Client input becomes a file path in two places only, a session's `cwd` and the [file endpoints](#files), and both are held inside the workspace root (session ids are generated, and a malformed id is a plain `404`).
 - Applies the permission layers, the risk labels and the audit log to every tool call; refuses unattended execution unless the operator opts in.
 
 What it does **not** do, so that nobody assumes it:
@@ -244,7 +280,7 @@ What it does **not** do, so that nobody assumes it:
 - **No sandbox.** Tools run as the server's user. A client with `full_auto` (or an approving human) can run any command that user can. Run the server as an unprivileged user in a container or VM if the clients are not fully trusted.
 - **One token, one tenant.** Any holder of the token can read, change and delete every session, and see every event and audit record.
 - **Sensitive data at rest.** The database holds conversations and tool outputs verbatim (the audit log redacts; the database does not). Protect the file (it is created 0600) and the data directory.
-- **No rate limiting** beyond the concurrency and queue bounds, and no per-client quotas.
+- **No rate limiting** beyond the concurrency and queue bounds, and no per-client quotas. That includes disk space: each upload has a size limit, but their number does not.
 - **Not hardened against a hostile model.** The risk labels are a tripwire, not containment (see [permissions-and-audit.md](permissions-and-audit.md)).
 
 ## Limits of the implementation

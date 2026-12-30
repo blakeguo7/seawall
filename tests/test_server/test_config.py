@@ -46,6 +46,7 @@ def test_a_short_token_is_refused(base):
 
 @pytest.mark.parametrize("field", [
     "max_concurrent_runs", "max_loaded_sessions", "max_sessions", "max_message_chars", "max_pending_events",
+    "max_file_bytes",
 ])
 def test_counts_must_be_positive(base, field):
     with pytest.raises(ConfigError, match=field):
@@ -65,7 +66,7 @@ def test_the_queue_may_be_zero_but_not_negative(base):
 
 @pytest.mark.parametrize("field", [
     "lease_seconds", "approval_timeout_seconds", "run_timeout_seconds", "poll_seconds", "heartbeat_seconds",
-    "max_budget_usd", "max_seconds",
+    "max_budget_usd", "max_seconds", "keep_events_days", "cleanup_interval_seconds",
 ])
 def test_durations_and_caps_must_be_positive(base, field):
     with pytest.raises(ConfigError, match=field):
