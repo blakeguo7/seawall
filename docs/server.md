@@ -86,6 +86,7 @@ All bodies are JSON (`Content-Type: application/json`). Errors have one shape, w
 | `POST /v1/sessions` | Create a session. The body is optional. `201` with the session and a `Location` header. |
 | `GET /v1/sessions?limit=&offset=` | List sessions, most recently updated first: `{"sessions": [...], "total": n}`. |
 | `GET /v1/sessions/{id}` | One session: state, working directory, spec, usage, cost, last stop reason. |
+| `PATCH /v1/sessions/{id}` | Change the permission mode; see [Permissions](#permissions). |
 | `DELETE /v1/sessions/{id}` | Delete the session, its events, snapshot, approvals and runs. `409` while a run is in progress. The audit log is kept. |
 | `POST /v1/sessions/{id}/messages` | Send a message `{"text": ...}`; see [Sending messages](#sending-messages). |
 | `GET /v1/sessions/{id}/messages` | The conversation as of the end of the last finished run: `{"messages": [...]}`. |
@@ -235,6 +236,7 @@ What a client may ask for is bounded by the operator:
 
 - **Working directory**: `cwd` must resolve inside `--workspace`. This decides where the session *starts*. It does not confine the tools: with permission, `bash` can still `cd` elsewhere. Containing that is the job of a sandbox, which this server does not provide.
 - **Unattended execution**: `permission_mode: "full_auto"` and any non-empty `allowed_tools` (pre-approving `bash` is as strong as `full_auto` for shell commands) are refused with `403 unattended_disabled` unless the server was started with `--allow-full-auto`. `plan` mode and `disallowed_tools` only narrow a session and are always allowed.
+- **Changing the mode**: `PATCH /v1/sessions/{id}` with `{"permission_mode": "full_auto"}` (or `default`, `plan`) takes effect at once and for good, in a run that is going on from its next tool call. Switching to `full_auto` also approves what is waiting for an answer at that moment. The change is in the audit log (`permission.mode_changed`).
 - **Limits**: a session may ask for lower limits than the server's caps, never higher (`422 limit_too_high`). If the operator set a cap and the client asked for nothing, the cap applies.
 - **Credentials and the model endpoint** cannot be set by a client. The `model` field chooses among whatever the server's provider accepts, so bound spending with `--max-budget-usd`.
 

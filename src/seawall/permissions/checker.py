@@ -67,6 +67,10 @@ class PermissionChecker:
     def mode(self) -> PermissionMode:
         return self._settings.mode
 
+    def change_mode(self, mode: PermissionMode) -> None:
+        """Takes effect with the next tool call, in a run that is already going on too."""
+        self._settings = self._settings.model_copy(update={"mode": mode})
+
     @property
     def allowed_tools(self) -> tuple[str, ...]:
         return tuple(self._settings.allowed_tools)

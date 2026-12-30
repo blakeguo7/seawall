@@ -264,6 +264,20 @@ class SessionStore:
 
         await self._call(run)
 
+    async def update_spec(self, session_id: str, **changes: Any) -> None:
+        """Change some fields of what the session was created with."""
+
+        def run(conn: sqlite3.Connection) -> None:
+            def body() -> None:
+                row = conn.execute("SELECT spec_json FROM sessions WHERE id = ?", (session_id,)).fetchone()
+                if row is not None:
+                    spec = {**json.loads(row["spec_json"]), **changes}
+                    conn.execute("UPDATE sessions SET spec_json = ? WHERE id = ?", (json.dumps(spec), session_id))
+
+            self._transaction(conn, body)
+
+        await self._call(run)
+
     async def delete_session(self, session_id: str) -> None:
         def run(conn: sqlite3.Connection) -> None:
             def body() -> None:

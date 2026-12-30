@@ -19,6 +19,7 @@ from seawall.config.settings import Settings
 from seawall.hooks import HookEvent, HookExecutor
 from seawall.permissions.approvals import Approver, CallbackApprover
 from seawall.permissions.checker import PermissionChecker
+from seawall.permissions.modes import PermissionMode
 from seawall.services.autodream.service import schedule_auto_dream
 from seawall.tools.base import ToolRegistry
 from seawall.tracing import NULL_TRACER, AnyTracer
@@ -163,6 +164,11 @@ class QueryEngine:
     def set_max_turns(self, max_turns: int | None) -> None:
         """Update the maximum number of agentic turns per user input."""
         self._max_turns = None if max_turns is None else max(1, int(max_turns))
+
+    def change_permission_mode(self, mode: PermissionMode) -> None:
+        """Unlike :meth:`set_permission_checker`, this reaches a run that is going on."""
+        self._permission_checker.change_mode(mode)
+        self._tool_metadata["permission_mode"] = mode.value
 
     def set_permission_checker(self, checker: PermissionChecker) -> None:
         """Update the active permission checker for future turns."""
