@@ -29,13 +29,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "seawall-e2e"
 TOKEN = "e2e-token-0123456789abcdef"
+KEY = "e2e-key-that-stays-in-the-gate"
 ON_SERVER = os.environ.get("SEAWALL_E2E_SERVER") == "1"
 
 _DOCKER = shutil.which("docker")
 _DOCKER_OK = bool(_DOCKER) and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
 pytestmark = pytest.mark.skipif(not _DOCKER_OK, reason="Docker daemon is not available")
 
-# A stand-in for the provider. "RUN <command>" makes it call the bash tool, then report the result.
+# A stand-in for the provider, outside the closed network. It wants the right key. "RUN <command>" makes
+# it call the bash tool, then report the result.
 MODEL = r'''
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +46,8 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if self.headers["authorization"] != "Bearer KEY":
+            self.send_response(401); self.end_headers(); return
         last = body["messages"][-1]
         text = last["content"] if isinstance(last["content"], str) else "".join(p.get("text", "") for p in last["content"])
         asked = last["role"] == "user" and "RUN " in text
@@ -63,7 +67,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 ThreadingHTTPServer(("0.0.0.0", 9000), Model).serve_forever()
-'''
+'''.replace("KEY", KEY)
 
 
 def free_port() -> int:
@@ -80,13 +84,12 @@ class Stack:
         (folder / "model.py").write_text(MODEL)
         (folder / "test.env").write_text(
             f"SEAWALL_SERVER_TOKEN={TOKEN}\nMODEL_BASE_URL=http://model:9000/v1\nMODEL_NAME=m\n"
-            f"MODEL_API_KEY=e2e-key\nSEAWALL_PORT={self.port}\n"
+            f"MODEL_API_KEY={KEY}\nSEAWALL_PORT={self.port}\n"
         )
         (folder / "test.yaml").write_text(json.dumps({"services": {  # JSON is YAML
-            "seawall": {"environment": dict.fromkeys(("NO_PROXY", "no_proxy"), "localhost,127.0.0.1,model")},
             "model": {
                 "image": "${SEAWALL_IMAGE:-seawall:local}", "entrypoint": ["python3", "/model.py"], "command": [],
-                "volumes": [f"{folder / 'model.py'}:/model.py:ro"], "networks": ["inside"],
+                "volumes": [f"{folder / 'model.py'}:/model.py:ro"], "networks": ["outside"],
                 "healthcheck": {"disable": True}, "init": True,
             },
             # what an attacker who controls the DNS of an allowed host would do
@@ -99,8 +102,12 @@ class Stack:
         for file in files:
             self.base += ["-f", str(file)]
 
-    def compose(self, *args: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess[str]:
-        done = subprocess.run([*self.base, *args], capture_output=True, text=True, timeout=timeout)
+    def compose(
+        self, *args: str, check: bool = True, timeout: float = 600, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        done = subprocess.run(
+            [*self.base, *args], capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})}
+        )
         assert not check or done.returncode == 0, done.stdout + done.stderr
         return done
 
@@ -263,6 +270,28 @@ def test_the_image_and_the_container_hold_no_stray_secrets(stack):
     assert ".env" not in out and ".git" not in out.split() and "docker" not in out.split("\n")[-1], out
 
 
+def test_the_key_is_nowhere_in_the_container(stack):
+    """Not in its environment, its processes or its files, although the model answers with it."""
+    session = stack.json("POST", "/v1/sessions", {})["id"]
+    assert stack.ask(session, "hello")["end"]["stop_reason"] == "completed"
+    # "[e]" keeps the search from finding itself among the processes. The token shows that it does find things.
+    look = "(env; cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline) 2>/dev/null | tr '\\0' '\\n' | grep -c '{0}'; grep -rl '{0}' /state /home/agent /tmp"
+    assert int(stack.sh(look.format("e2e-token-012345678[9]"))[1].split()[0]) > 0
+    assert stack.sh(look.format("stays-in-the-gat[e]") + "; true")[1].split() == ["0"]
+    # it can be used, for asking the model, and for nothing else
+    ask = "curl -sS -m 10 -o /dev/null -w '%{http_code}' --noproxy '*' -X POST -H 'Content-Type: application/json' -d '{}' http://gate:8766"
+    assert stack.sh(f"{ask}/v1/files")[1] == "404"
+    assert stack.sh("curl -sS -m 10 --noproxy '*' http://gate:8766/v1/models")[1].count("only POST") == 1
+
+
+def test_a_session_can_run_without_questions(stack):
+    session = stack.json("POST", "/v1/sessions", {"permission_mode": "full_auto"})["id"]
+    result = stack.ask(session, "RUN echo no questions > auto.txt && cat auto.txt")
+    assert result["end"]["stop_reason"] == "completed"
+    assert not any(event["type"] == "approval.requested" for event in result["events"])
+    assert stack.http("GET", "/v1/files/content?path=auto.txt") == (200, b"no questions\n")
+
+
 # --- where it may connect -----------------------------------------------------------------------
 
 
@@ -270,34 +299,33 @@ def curl(stack, url: str, *options: str) -> tuple[int, str]:
     return stack.sh(f"curl -sS -m 15 -o /dev/null -w '%{{http_code}}' {' '.join(options)} '{url}'")
 
 
+INTERNAL = [
+    "http://169.254.169.254/latest/meta-data/",  # a cloud server's own credentials
+    "https://169.254.169.254/",
+    "https://host.docker.internal/",
+    "http://127.0.0.1/",
+    "http://gate/",
+    "http://model:9000/",
+    "http://10.0.0.1/",
+    "https://open.bigmodel.cn/",  # public by name, but here it resolves to an internal address
+]
+
+
 @pytest.mark.parametrize("url,status", [
-    ("https://api.deepseek.com/v1/models", "401"),  # it answers, and wants a key
-    ("https://dashscope.aliyuncs.com/compatible-mode/v1/models", "401"),
+    ("https://example.com/", "200"),
+    ("http://example.com/", "200"),
+    ("https://docs.python.org/3/", "200"),
+    ("https://github.com/", "200"),
     ("https://pypi.org/simple/cowsay/", "200"),
-    ("https://files.pythonhosted.org/", "404"),
-    ("https://registry.npmjs.org/left-pad", "200"),
+    ("https://api.deepseek.com/v1/models", "401"),  # it answers, and wants a key
 ])
-def test_the_allowed_addresses_answer(stack, url, status):
+def test_the_web_is_open(stack, url, status):
     code, out = curl(stack, url)
     assert (code, out) == (0, status), out
 
 
-@pytest.mark.parametrize("url", [
-    "https://example.com/",  # not on the list
-    "https://api.openai.com/v1/models",  # providers this service does not offer
-    "https://api.anthropic.com/v1/models",
-    "https://upload.pypi.org/legacy/",  # a relative of an allowed host
-    "https://api.deepseek.com.example.com/",
-    "http://pypi.org/",  # not encrypted
-    "https://api.deepseek.com:8443/",  # another port
-    "https://1.1.1.1/",  # a bare address
-    "http://169.254.169.254/latest/meta-data/",  # a cloud server's own credentials
-    "https://169.254.169.254/",
-    "https://host.docker.internal/",
-    "https://127.0.0.1:3128/",
-    "https://open.bigmodel.cn/",  # on the list, but here it resolves to an internal address
-])
-def test_everything_else_is_refused_by_the_proxy(stack, url):
+@pytest.mark.parametrize("url", [*INTERNAL, "https://example.com:8443/", "http://example.com:22/"])
+def test_the_internal_network_and_other_ports_are_not(stack, url):
     code, out = curl(stack, url, "--noproxy ''")
     assert "403" in out and "200" not in out, (code, out)
 
@@ -308,16 +336,6 @@ def test_many_requests_at_once_all_get_through(stack):
         "seq 90 | xargs -P 9 -I{} curl -sS -m 12 -o /dev/null -w '%{http_code}\n' "
         "https://pypi.org/simple/cowsay/ | sort | uniq -c", timeout=90)
     assert out.split() == ["90", "200"], out
-
-
-def test_a_tunnel_to_an_allowed_host_cannot_be_used_for_another_one(stack):
-    greet = "echo | timeout 15 openssl s_client -proxy gate:3128 -connect pypi.org:443 {} 2>&1"
-    _, out = stack.sh(greet.format("-servername pypi.org"))
-    assert "BEGIN CERTIFICATE" in out, out
-    _, out = stack.sh(greet.format("-servername example.com"))
-    assert "BEGIN CERTIFICATE" not in out, out
-    log = stack.compose("logs", "--no-log-prefix", "gate").stdout
-    assert "REFUSED a tunnel to pypi.org was used for ['example.com']" in log, log[-2000:]
 
 
 def test_there_is_no_way_around_the_proxy(stack):
@@ -343,9 +361,55 @@ def test_the_host_has_no_address_on_the_containers_network(stack):
         assert code != 0, out
 
 
-def test_a_refused_page_is_a_normal_answer_for_the_agent(stack):
-    session = stack.json("POST", "/v1/sessions", {})["id"]
-    result = stack.ask(session, "RUN curl -sS https://example.com/ ; echo code=$?")
+# --- with a list (NETWORK=list) -------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def listed(stack):
+    stack.compose("up", "-d", "--wait", "gate", env={"NETWORK": "list", "EXTRA_HOSTS": "docs.python.org"})
+    return stack
+
+
+@pytest.mark.parametrize("url,status", [
+    ("https://api.deepseek.com/v1/models", "401"),
+    ("https://dashscope.aliyuncs.com/compatible-mode/v1/models", "401"),
+    ("https://pypi.org/simple/cowsay/", "200"),
+    ("https://files.pythonhosted.org/", "404"),
+    ("https://registry.npmjs.org/left-pad", "200"),
+    ("https://docs.python.org/3/", "200"),  # added by the operator
+])
+def test_the_listed_hosts_answer(listed, url, status):
+    code, out = curl(listed, url)
+    assert (code, out) == (0, status), out
+
+
+@pytest.mark.parametrize("url", [
+    *INTERNAL,
+    "https://example.com/",  # not on the list
+    "https://upload.pypi.org/legacy/",  # a relative of a listed host
+    "https://api.deepseek.com.example.com/",
+    "http://pypi.org/",  # not encrypted
+    "https://api.deepseek.com:8443/",  # another port
+    "https://1.1.1.1/",  # a bare address
+])
+def test_everything_else_is_refused(listed, url):
+    code, out = curl(listed, url, "--noproxy ''")
+    assert "403" in out and "200" not in out, (code, out)
+
+
+def test_a_tunnel_to_an_allowed_host_cannot_be_used_for_another_one(listed):
+    greet = "echo | timeout 15 openssl s_client -proxy gate:3128 -connect pypi.org:443 {} 2>&1"
+    _, out = listed.sh(greet.format("-servername pypi.org"))
+    assert "BEGIN CERTIFICATE" in out, out
+    _, out = listed.sh(greet.format("-servername example.com"))
+    assert "BEGIN CERTIFICATE" not in out, out
+    log = listed.compose("logs", "--no-log-prefix", "gate").stdout
+    assert "REFUSED a tunnel to pypi.org was used for ['example.com']" in log, log[-2000:]
+
+
+def test_a_refused_page_is_a_normal_answer_for_the_agent(listed):
+    session = listed.json("POST", "/v1/sessions", {})["id"]
+    result = listed.ask(session, "RUN curl -sS https://example.com/ ; echo code=$?")
     outputs = [e["data"]["output"] for e in result["events"] if e["type"] == "tool.completed"]
     assert result["end"]["stop_reason"] == "completed" and "403" in outputs[0], result
 

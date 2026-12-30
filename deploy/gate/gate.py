@@ -1,32 +1,37 @@
 """The only way into and out of a user's container.
 
-The way in (port 8765) passes connections on to Seawall, unread; Seawall checks the token itself.
+**The way in** (port 8765) passes connections on to Seawall, unread; Seawall checks the token itself.
 
-The way out (port 3128) is an HTTPS proxy that knows a short list of hosts. A connection must pass four checks, or it is refused:
+**The way to the model** (port 8766) adds the user's API key to Seawall's requests and sends them to the
+provider. The key is only here: a command that the agent was talked into running cannot find it in the
+container, and so cannot give it away. All it can do is ask the model something.
 
-1. it asks for a tunnel (``CONNECT``) to port 443: no plain HTTP, no other port;
-2. the host it names is in ``allowlist.txt``, or in ``GATE_EXTRA_HOSTS`` (names with commas between);
-3. that host does not resolve to an internal address, such as the server's own network or the
-   address where cloud machines hand out their credentials;
-4. the greeting that opens the encrypted connection names the same host. Many sites share the
-   machines of a large CDN, so a tunnel to an allowed host could otherwise reach a different one.
+**The way out** (port 3128) is an HTTP proxy. How far it leads is set by ``GATE_NETWORK``:
 
-Nothing is decrypted: the greeting is sent in the clear, and the rest is passed along unread. What
-this cannot see is therefore what is sent, only where to.
+- ``open``: to every public host, on ports 443 and 80 only (so no mail, no SSH);
+- ``list``: over HTTPS to the hosts in ``allowlist.txt`` and ``GATE_EXTRA_HOSTS`` (names with commas
+  between). The greeting that opens the encrypted connection must then name the same host: many sites
+  share the machines of a large CDN, so a tunnel to a listed host could otherwise reach another one.
+
+Either way it never leads to an internal address, such as the server's own network or the address where
+cloud machines hand out their credentials. Nothing that is encrypted is decrypted.
 """
 
 from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import os
 import socket
+import ssl
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-WAY_IN, WAY_OUT = 8765, 3128
-MAX_CONNECTIONS = 256
+WAY_IN, TO_MODEL, WAY_OUT = 8765, 8766, 3128
+MAX_CONNECTIONS = 128
 REQUEST_TIMEOUT = 10.0  # to say where to, and to send the greeting
 CONNECT_TIMEOUT = 2.5  # for each address of a host, which are all tried twice
 IDLE_TIMEOUT = 15 * 60.0  # a model may think for a while before it answers
@@ -60,20 +65,41 @@ def is_listed(host: str, allowlist: frozenset[str]) -> bool:
     return host in allowlist or any("." + ".".join(labels[i:]) in allowlist for i in range(1, len(labels)))
 
 
-def parse_request(head: bytes) -> str:
-    """Checks 1: the host a ``CONNECT`` request names."""
-    method, _, rest = head.decode("latin-1").partition(" ")
-    target = rest.split(" ", 1)[0]
-    if method != "CONNECT":
-        raise Refused("only https:// addresses can be reached from here")
-    host, _, port = target.rpartition(":")
-    if port != "443":
-        raise Refused("only port 443 can be reached from here")
+def parse_request(head: bytes) -> tuple[str, int, bytes]:
+    """Where a proxy request wants to go: host, port, and for plain HTTP the request to send there."""
+    first, _, rest = head.decode("latin-1").partition("\r\n")
+    method, _, target = first.partition(" ")
+    target, _, version = target.partition(" ")
+    if method == "CONNECT":
+        host, _, port = target.rpartition(":")
+        if port != "443":
+            raise Refused("only ports 443 and 80 can be reached from here")
+        return clean(host), 443, b""
+    try:
+        url = urlsplit(target)
+        port_ = url.port or 80
+    except ValueError as exc:
+        raise Refused("this is not an address", 400) from exc
+    if url.scheme != "http" or not url.hostname:
+        raise Refused("this is not an address", 400)
+    if port_ != 80:
+        raise Refused("only ports 443 and 80 can be reached from here")
+    path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+    return clean(url.hostname), 80, rewrite(f"{method} {path} {version}", rest, drop=("proxy-", "connection"), add=[])
+
+
+def clean(host: str) -> str:
     return host.lower().rstrip(".")
 
 
+def rewrite(first: str, headers: str, *, drop: tuple[str, ...], add: list[str]) -> bytes:
+    """A request head without the headers that begin with ``drop``. One request for each connection."""
+    kept = [line for line in headers.split("\r\n") if line and not line.lower().startswith(drop)]
+    return "\r\n".join([first, *kept, *add, "Connection: close", "", ""]).encode("latin-1")
+
+
 async def resolve(host: str) -> list[str]:
-    """Check 3: the addresses of ``host``, all of which must be public. IPv4 only."""
+    """The addresses of ``host``, all of which must be public. IPv4 only."""
     try:
         found = await asyncio.get_running_loop().getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)
     except OSError as exc:
@@ -89,11 +115,11 @@ def is_public(address: str) -> bool:
     return parsed.is_global and not parsed.is_multicast
 
 
-async def connect(host: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     """Connect to one of the checked addresses (not to the name, which could resolve anew)."""
     for address in await resolve(host) * 2:
         try:
-            return await asyncio.wait_for(asyncio.open_connection(address, 443), CONNECT_TIMEOUT)
+            return await asyncio.wait_for(asyncio.open_connection(address, port), CONNECT_TIMEOUT)
         except (OSError, asyncio.TimeoutError):
             continue
     raise Refused(f"{host} does not answer", 502)
@@ -138,7 +164,7 @@ def names_in_greeting(record: bytes) -> list[str]:
 
 
 async def read_greeting(reader: asyncio.StreamReader, host: str) -> bytes:
-    """Check 4: the first TLS record, once it is certain that it names ``host`` and nothing else."""
+    """The first TLS record, once it is certain that it names ``host`` and nothing else."""
     header = await reader.readexactly(5)
     record = header + await reader.readexactly(min(int.from_bytes(header[3:5], "big"), 16384 + 256))
     try:
@@ -171,28 +197,18 @@ async def join(
             task.cancel()
 
 
-class WayIn:
-    """Passes every connection on to Seawall."""
-
-    def __init__(self, host: str, port: int) -> None:
-        self.host, self.port = host, port
-
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        inner: asyncio.StreamWriter | None = None
-        try:
-            answers, inner = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT)
-            await join((reader, writer), (answers, inner))
-        except (OSError, EOFError, asyncio.TimeoutError):
-            pass  # Seawall is not up yet, or one side went away: the caller sees the connection close
-        finally:
-            writer.close()
-            if inner is not None:
-                inner.close()
+async def read_head(reader: asyncio.StreamReader) -> bytes:
+    try:
+        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), REQUEST_TIMEOUT)
+    except asyncio.LimitOverrunError as exc:
+        raise Refused("the request is too long", 400) from exc
 
 
-class WayOut:
-    def __init__(self, allowlist: frozenset[str]) -> None:
-        self.allowlist = allowlist
+class Door:
+    """Something that takes connections. A refusal is answered and logged; anything else just ends it."""
+
+    def __init__(self, seawall: tuple[str, int]) -> None:
+        self.seawall = seawall
         self.open = 0
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -200,6 +216,13 @@ class WayOut:
         self.open += 1
         try:
             await self.serve(client, reader, writer)
+        except Refused as refusal:
+            log(client, "REFUSED", refusal.reason)
+            try:
+                writer.write(self.refusal(refusal))
+                await writer.drain()
+            except OSError:
+                pass
         except (OSError, EOFError, asyncio.TimeoutError):
             pass  # one side went away; there is nobody to tell
         finally:
@@ -207,33 +230,101 @@ class WayOut:
             writer.close()
 
     async def serve(self, client: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        host, tunnel = "?", False
-        upstream: asyncio.StreamWriter | None = None
+        raise NotImplementedError
+
+    def refusal(self, refusal: Refused) -> bytes:
+        return refusal_page(refusal)
+
+    async def check(self, client: str) -> None:
+        """The ways to the model and out are for this user's Seawall alone, whoever else can reach the port."""
+        if self.open > MAX_CONNECTIONS:
+            raise Refused("too many connections at once", 503)
+        found = await asyncio.get_running_loop().getaddrinfo(*self.seawall, family=socket.AF_INET)
+        if client not in {entry[4][0] for entry in found}:
+            raise Refused("this gate belongs to somebody else")
+
+
+class WayIn(Door):
+    """Passes every connection on to Seawall. While it is not up, connections close at once."""
+
+    async def serve(self, client: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        answers, inner = await asyncio.wait_for(asyncio.open_connection(*self.seawall), CONNECT_TIMEOUT)
         try:
-            if self.open > MAX_CONNECTIONS:
-                raise Refused("too many connections at once", 503)
-            try:
-                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), REQUEST_TIMEOUT)
-            except asyncio.LimitOverrunError as exc:
-                raise Refused("the request is too long", 400) from exc
-            host = parse_request(head)
+            await join((reader, writer), (answers, inner))
+        finally:
+            inner.close()
+
+
+class ToModel(Door):
+    """Sends chat requests to the provider with the user's key, and nothing else."""
+
+    def __init__(self, seawall: tuple[str, int], url: str, key: str) -> None:
+        super().__init__(seawall)
+        parts = urlsplit(url)
+        self.host, self.path, self.key = parts.hostname or "", parts.path.rstrip("/"), key
+        self.tls = ssl.create_default_context() if parts.scheme == "https" else None
+        self.port = parts.port or (443 if self.tls else 80)
+
+    async def serve(self, client: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await read_head(reader)
+        await self.check(client)
+        first, _, rest = head.decode("latin-1").partition("\r\n")
+        if first.split(" ")[:2] != ["POST", "/v1/chat/completions"]:
+            raise Refused("only POST /v1/chat/completions leads anywhere", 404)
+        head = rewrite(
+            f"POST {self.path}/chat/completions HTTP/1.1", rest, drop=("host:", "authorization:", "proxy-", "connection:"),
+            add=[f"Host: {self.host}" + ("" if self.port in (80, 443) else f":{self.port}"), f"Authorization: Bearer {self.key}"],
+        )
+        try:
+            answers, provider = await asyncio.wait_for(asyncio.open_connection(self.host, self.port, ssl=self.tls), 10)
+        except (OSError, asyncio.TimeoutError) as exc:
+            raise Refused(f"cannot connect to {self.host}", 502) from exc
+        try:
+            provider.write(head)
+            log(client, "model", self.host)
+            await join((reader, writer), (answers, provider))
+        finally:
+            provider.close()
+
+    def refusal(self, refusal: Refused) -> bytes:
+        """In the form in which providers report errors, so that Seawall passes the reason on."""
+        body = json.dumps({"error": {"message": refusal.reason, "type": "gate"}}).encode()
+        return (
+            f"HTTP/1.1 {refusal.status} Refused\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        ).encode() + body
+
+
+class WayOut(Door):
+    def __init__(self, seawall: tuple[str, int], allowlist: frozenset[str] | None) -> None:
+        """``allowlist`` is None when every public host may be reached."""
+        super().__init__(seawall)
+        self.allowlist = allowlist
+
+    async def serve(self, client: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await read_head(reader)
+        await self.check(client)
+        host, port, request = parse_request(head)
+        if self.allowlist is not None:
+            if port != 443:
+                raise Refused("only https:// addresses can be reached from here")
             if not is_listed(host, self.allowlist):
                 raise Refused(f"{host} is not on the list of allowed hosts")
-            answers, upstream = await connect(host)
-            writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            await writer.drain()
-            tunnel = True
-            upstream.write(await asyncio.wait_for(read_greeting(reader, host), REQUEST_TIMEOUT))
+        answers, upstream = await connect(host, port)
+        try:
+            if port == 443:
+                writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                await writer.drain()
+                if self.allowlist is not None:
+                    try:
+                        request = await asyncio.wait_for(read_greeting(reader, host), REQUEST_TIMEOUT)
+                    except Refused as refusal:  # in a tunnel, an answer would be taken for the other side's
+                        return log(client, "REFUSED", refusal.reason)
+            upstream.write(request)
             log(client, "allowed", host)
             await join((reader, writer), (answers, upstream))
-        except Refused as refusal:
-            log(client, "REFUSED", refusal.reason)
-            if not tunnel:  # inside a tunnel an answer would be taken for the other side's
-                writer.write(refusal_page(refusal))
-                await writer.drain()
         finally:
-            if upstream is not None:
-                upstream.close()
+            upstream.close()
 
 
 def refusal_page(refusal: Refused) -> bytes:
@@ -252,13 +343,21 @@ def log(client: str, verdict: str, what: str) -> None:
 
 
 async def main() -> None:
-    allowlist = read_allowlist(Path(sys.argv[1])) | read_extra_hosts(os.environ.get("GATE_EXTRA_HOSTS", ""))
-    host, _, port = os.environ.get("GATE_SEAWALL", "seawall:8765").rpartition(":")
-    way_in = await asyncio.start_server(WayIn(host, int(port)).handle, "0.0.0.0", WAY_IN)
-    way_out = await asyncio.start_server(WayOut(allowlist).handle, "0.0.0.0", WAY_OUT, limit=16384)
-    print(f"letting out to: {', '.join(sorted(allowlist))}", flush=True)
-    async with way_in, way_out:
-        await asyncio.gather(way_in.serve_forever(), way_out.serve_forever())
+    env = os.environ
+    host, _, port = env.get("GATE_SEAWALL", "seawall:8765").rpartition(":")
+    seawall = (host, int(port))
+    network = env.get("GATE_NETWORK", "list")
+    if network not in ("open", "list"):
+        sys.exit(f"GATE_NETWORK must be open or list, not {network!r}")
+    allowlist = None
+    if network == "list":
+        allowlist = read_allowlist(Path(sys.argv[1])) | read_extra_hosts(env.get("GATE_EXTRA_HOSTS", ""))
+    doors: list[tuple[Door, int]] = [(WayIn(seawall), WAY_IN), (WayOut(seawall, allowlist), WAY_OUT)]
+    if env.get("GATE_MODEL_URL"):
+        doors.append((ToModel(seawall, env["GATE_MODEL_URL"], env.get("GATE_MODEL_KEY", "")), TO_MODEL))
+    servers = [await asyncio.start_server(door.handle, "0.0.0.0", at, limit=65536) for door, at in doors]
+    print("letting out to:", "every public host" if allowlist is None else ", ".join(sorted(allowlist)), flush=True)
+    await asyncio.gather(*(server.serve_forever() for server in servers))
 
 
 if __name__ == "__main__":
