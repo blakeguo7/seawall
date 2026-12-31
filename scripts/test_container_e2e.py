@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -27,10 +28,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = "seawall-e2e"
 TOKEN = "e2e-token-0123456789abcdef"
 KEY = "e2e-key-that-stays-in-the-gate"
 ON_SERVER = os.environ.get("SEAWALL_E2E_SERVER") == "1"
+# On a server another name each time: Docker does not limit a volume whose name it has had since it was started.
+PROJECT = "seawall-e2e" + (f"-{secrets.token_hex(2)}" if ON_SERVER else "")
 
 _DOCKER = shutil.which("docker")
 _DOCKER_OK = bool(_DOCKER) and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
@@ -298,12 +300,13 @@ def test_the_limits_are_in_force(stack):
 def test_too_much_memory_kills_the_command_and_not_the_service(stack):
     code, _ = stack.sh("python3 -c 'x = bytearray(2 * 1024**3); x[::4096] = b\"1\" * len(x[::4096]); print(len(x))'")
     assert code != 0
-    assert stack.healthy(5) and stack.json("GET", "/v1/status")["running"] == 0
+    # With gVisor it can be the whole container that ends and starts again: to the server it is one program.
+    assert stack.healthy(60 if ON_SERVER else 5) and stack.json("GET", "/v1/status")["running"] == 0
 
 
 @pytest.mark.skipif(not ON_SERVER, reason="is about gVisor")
 def test_with_gvisor_many_processes_are_fine_and_a_fork_bomb_only_restarts_the_container(stack):
-    _, out = stack.sh("for i in $(seq 400); do sleep 5 & done; ls /proc | grep -c '^[0-9]'", timeout=30)
+    _, out = stack.sh("for i in $(seq 400); do sleep 60 & done; ls /proc | grep -c '^[0-9]'; pkill sleep", timeout=60)
     assert int(out.split()[-1]) > 300 and stack.healthy(10), out
     stack.compose("exec", "-T", "-d", "seawall", "bash", "-c", "b() { b | b & }; b; sleep 5", check=False)
     time.sleep(8)
