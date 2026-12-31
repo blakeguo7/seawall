@@ -333,6 +333,13 @@ def default_provider_profiles() -> dict[str, ProviderProfile]:
             auth_source="openai_api_key",
             default_model="gpt-5.4",
         ),
+        "openai-responses": ProviderProfile(
+            label="OpenAI (Responses API)",
+            provider="openai",
+            api_format="openai-responses",
+            auth_source="openai_api_key",
+            default_model="gpt-6.2-sol",
+        ),
         "qwen": ProviderProfile(
             label="Qwen (DashScope)",
             provider="dashscope",
@@ -470,7 +477,7 @@ def default_auth_source_for_provider(provider: str, api_format: str | None = Non
     """Infer the default auth source for a provider/backend."""
     if provider == "dashscope":
         return "dashscope_api_key"
-    if provider == "openai" or api_format == "openai":
+    if provider == "openai" or (api_format or "").startswith("openai"):
         return "openai_api_key"
     return "anthropic_api_key"
 
@@ -513,7 +520,7 @@ def _profile_from_flat_settings(settings: "Settings") -> tuple[str, ProviderProf
         )
         return name, profile
 
-    provider = settings.provider or ("openai" if settings.api_format == "openai" else "anthropic")
+    provider = settings.provider or ("openai" if settings.api_format.startswith("openai") else "anthropic")
     profile = ProviderProfile(
         label=f"Imported {provider}",
         provider=provider,
@@ -592,7 +599,7 @@ class Settings(BaseModel):
     timeout: float = 30.0
     context_window_tokens: int | None = None
     auto_compact_threshold_tokens: int | None = None
-    api_format: str = "anthropic"  # "anthropic" or "openai"
+    api_format: str = "anthropic"  # "anthropic", "openai" (chat completions) or "openai-responses"
     provider: str = ""
     active_profile: str = "claude-api"
     profiles: dict[str, ProviderProfile] = Field(default_factory=default_provider_profiles)

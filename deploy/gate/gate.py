@@ -3,7 +3,7 @@
 **The way in** (port 8765) passes connections on to Seawall, unread; Seawall checks the token itself.
 
 **The way to the model** (port 8766) adds the user's API key to Seawall's requests and sends them to the
-provider. The key is only here: a command that the agent was talked into running cannot find it in the
+provider, by the interface that ``GATE_MODEL_API`` names. The key is only here: a command that the agent was talked into running cannot find it in the
 container, and so cannot give it away. All it can do is ask the model something.
 
 **The way out** (port 3128) is an HTTP proxy. How far it leads is set by ``GATE_NETWORK``:
@@ -35,6 +35,9 @@ MAX_CONNECTIONS = 128
 REQUEST_TIMEOUT = 10.0  # to say where to, and to send the greeting
 CONNECT_TIMEOUT = 2.5  # for each address of a host, which are all tried twice
 IDLE_TIMEOUT = 15 * 60.0  # a model may think for a while before it answers
+
+# The interfaces to models, by the name of Seawall's profile for them, and the one path that each lets through.
+MODEL_APIS = {"openai-compatible": "/chat/completions", "openai-responses": "/responses", "claude-api": "/messages"}
 
 
 class Refused(Exception):
@@ -258,10 +261,10 @@ class WayIn(Door):
 class ToModel(Door):
     """Sends chat requests to the provider with the user's key, and nothing else."""
 
-    def __init__(self, seawall: tuple[str, int], url: str, key: str) -> None:
+    def __init__(self, seawall: tuple[str, int], url: str, key: str, api: str = "openai-compatible") -> None:
         super().__init__(seawall)
         parts = urlsplit(url)
-        self.host, self.path, self.key = parts.hostname or "", parts.path.rstrip("/"), key
+        self.host, self.path, self.action, self.key = parts.hostname or "", parts.path.rstrip("/"), MODEL_APIS[api], key
         self.tls = ssl.create_default_context() if parts.scheme == "https" else None
         self.port = parts.port or (443 if self.tls else 80)
 
@@ -269,10 +272,11 @@ class ToModel(Door):
         head = await read_head(reader)
         await self.check(client)
         first, _, rest = head.decode("latin-1").partition("\r\n")
-        if first.split(" ")[:2] != ["POST", "/v1/chat/completions"]:
-            raise Refused("only POST /v1/chat/completions leads anywhere", 404)
+        if first.split(" ")[:2] != ["POST", f"/v1{self.action}"]:
+            raise Refused(f"only POST /v1{self.action} leads anywhere", 404)
         head = rewrite(
-            f"POST {self.path}/chat/completions HTTP/1.1", rest, drop=("host:", "authorization:", "proxy-", "connection:"),
+            f"POST {self.path}{self.action} HTTP/1.1", rest,
+            drop=("host:", "authorization:", "x-api-key:", "proxy-", "connection:"),
             add=[f"Host: {self.host}" + ("" if self.port in (80, 443) else f":{self.port}"), f"Authorization: Bearer {self.key}"],
         )
         try:
@@ -354,7 +358,10 @@ async def main() -> None:
         allowlist = read_allowlist(Path(sys.argv[1])) | read_extra_hosts(env.get("GATE_EXTRA_HOSTS", ""))
     doors: list[tuple[Door, int]] = [(WayIn(seawall), WAY_IN), (WayOut(seawall, allowlist), WAY_OUT)]
     if env.get("GATE_MODEL_URL"):
-        doors.append((ToModel(seawall, env["GATE_MODEL_URL"], env.get("GATE_MODEL_KEY", "")), TO_MODEL))
+        api = env.get("GATE_MODEL_API") or "openai-compatible"
+        if api not in MODEL_APIS:
+            sys.exit(f"GATE_MODEL_API must be one of {', '.join(MODEL_APIS)}, not {api!r}")
+        doors.append((ToModel(seawall, env["GATE_MODEL_URL"], env.get("GATE_MODEL_KEY", ""), api), TO_MODEL))
     servers = [await asyncio.start_server(door.handle, "0.0.0.0", at, limit=65536) for door, at in doors]
     print("letting out to:", "every public host" if allowlist is None else ", ".join(sorted(allowlist)), flush=True)
     await asyncio.gather(*(server.serve_forever() for server in servers))

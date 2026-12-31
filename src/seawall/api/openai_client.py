@@ -40,19 +40,19 @@ log = logging.getLogger(__name__)
 MAX_RETRIES = 3
 BASE_DELAY = 1.0
 MAX_DELAY = 30.0
-_MAX_COMPLETION_TOKEN_MODEL_PREFIXES = ("gpt-5", "o1", "o3", "o4")
+_MAX_COMPLETION_TOKEN_MODELS = re.compile(r"gpt-([5-9]|[1-9]\d)|o[1-9]")
 
 
 def _token_limit_param_for_model(model: str, max_tokens: int) -> dict[str, int]:
     """Return the correct token limit field for the target OpenAI model.
 
-    GPT-5 and the current reasoning-model families reject ``max_tokens`` and
+    GPT-5, what came after it and the reasoning-model families reject ``max_tokens`` and
     require ``max_completion_tokens`` instead.
     """
     normalized = model.strip().lower()
     if "/" in normalized:
         normalized = normalized.rsplit("/", 1)[-1]
-    if normalized.startswith(_MAX_COMPLETION_TOKEN_MODEL_PREFIXES):
+    if _MAX_COMPLETION_TOKEN_MODELS.match(normalized):
         return {"max_completion_tokens": max_tokens}
     return {"max_tokens": max_tokens}
 

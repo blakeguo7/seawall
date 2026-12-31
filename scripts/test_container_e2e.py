@@ -48,6 +48,8 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.headers["authorization"] != "Bearer KEY":
             self.send_response(401); self.end_headers(); return
+        if self.path != "/v1/chat/completions":
+            return self.other_interface(body)
         last = body["messages"][-1]
         text = last["content"] if isinstance(last["content"], str) else "".join(p.get("text", "") for p in last["content"])
         asked = last["role"] == "user" and "RUN " in text
@@ -65,6 +67,50 @@ class Model(BaseHTTPRequestHandler):
         for chunk in chunks:
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
         self.wfile.write(b"data: [DONE]\n\n")
+
+    def other_interface(self, body):
+        """Claude's and OpenAI's own. The answer to a tool's result shows whether the reasoning came back with it."""
+        claude = self.path == "/v1/messages"
+        sent = json.dumps(body["messages"] if claude else body["input"])
+        command = json.dumps({"command": "echo by its own interface > own.txt"})
+        if "own.txt" not in sent:
+            events = [
+                {"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "model": "m", "content": [],
+                    "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sealed"}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": "bash", "input": {}}},
+                {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": command}},
+                {"type": "content_block_stop", "index": 1},
+                {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                {"type": "message_stop"},
+            ] if claude else self.response([
+                {"type": "reasoning", "id": "r1", "summary": [], "encrypted_content": "sealed"},
+                {"type": "function_call", "id": "f1", "call_id": "t1", "name": "bash", "arguments": command, "status": "completed"},
+            ])
+        else:
+            text = "reasoning came back" if '"sealed"' in sent else "reasoning was lost"
+            events = [
+                {"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "model": "m", "content": [],
+                    "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                {"type": "message_stop"},
+            ] if claude else self.response([{"type": "message", "id": "a1", "role": "assistant", "status": "completed",
+                                             "content": [{"type": "output_text", "text": text, "annotations": []}]}])
+        self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()); self.wfile.flush()
+
+    def response(self, output):
+        return [{"type": "response.completed", "sequence_number": 1, "response": {
+            "id": "r", "object": "response", "created_at": 1, "model": "m", "status": "completed", "output": output, "error": None,
+            "incomplete_details": None, "parallel_tool_calls": True, "tool_choice": "auto", "tools": [], "metadata": {}, "instructions": None,
+            "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+                      "output_tokens_details": {"reasoning_tokens": 1}}}}]
 
 ThreadingHTTPServer(("0.0.0.0", 9000), Model).serve_forever()
 '''.replace("KEY", KEY)
@@ -290,6 +336,21 @@ def test_a_session_can_run_without_questions(stack):
     assert result["end"]["stop_reason"] == "completed"
     assert not any(event["type"] == "approval.requested" for event in result["events"])
     assert stack.http("GET", "/v1/files/content?path=auto.txt") == (200, b"no questions\n")
+
+
+@pytest.mark.parametrize("api", ["claude-api", "openai-responses"])
+def test_claude_and_openai_work_by_their_own_interfaces(stack, api):
+    stack.compose("up", "-d", "--wait", env={"MODEL_API": api})
+    try:
+        session = stack.json("POST", "/v1/sessions", {"permission_mode": "full_auto"})["id"]
+        result = stack.ask(session, "write the file")
+        assert result["end"]["stop_reason"] == "completed", result
+        assert "reasoning came back" in json.dumps(stack.json("GET", f"/v1/sessions/{session}/messages"))
+        assert stack.http("GET", "/v1/files/content?path=own.txt") == (200, b"by its own interface\n")
+        assert stack.sh("env | grep -c stays-in-the-gate")[1] == "0"
+        stack.http("DELETE", "/v1/files?path=own.txt")
+    finally:
+        stack.compose("up", "-d", "--wait")
 
 
 # --- where it may connect -----------------------------------------------------------------------

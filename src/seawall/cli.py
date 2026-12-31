@@ -1313,7 +1313,8 @@ def _select_setup_workflow(
     """Render the top-level `seawall setup` workflow picker with richer hints."""
     hints = {
         "claude-api": ("Claude / DeepSeek", "fg:#7aa2f7"),
-        "openai-compatible": ("OpenAI and compatible endpoints", "fg:#9ece6a"),
+        "openai-compatible": ("DeepSeek, Qwen, GLM and many others", "fg:#9ece6a"),
+        "openai-responses": ("OpenAI's own models", "fg:#9ece6a"),
     }
 
     if _can_use_questionary():

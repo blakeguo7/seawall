@@ -46,7 +46,7 @@ seawall -p "Refactor utils" --permission-mode plan --dry-run            # previe
 
 The harness talks to two API families: Anthropic's Messages API and OpenAI-compatible chat APIs. Authentication is by API key only.
 
-Built-in profiles: `claude-api` (Anthropic and Anthropic-compatible endpoints), `openai-compatible`, and `qwen` (Alibaba DashScope). `seawall setup` also offers a DeepSeek preset (Anthropic-compatible endpoint). Anything else is a custom profile:
+Built-in profiles: `claude-api` (Anthropic and Anthropic-compatible endpoints), `openai-compatible`, `openai-responses` (OpenAI's own models, which call tools only through its Responses API), and `qwen` (Alibaba DashScope). `seawall setup` also offers a DeepSeek preset (Anthropic-compatible endpoint). Anything else is a custom profile:
 
 ```bash
 seawall provider add my-gateway --label "My gateway" --provider openai --api-format openai \

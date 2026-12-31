@@ -14,7 +14,10 @@ from seawall.api.errors import (
     SeawallApiError,
     RateLimitFailure,
     RequestFailure,
+    cut_off,
+    declined,
 )
+from seawall.api.replay import keep_original, to_items
 from seawall.api.usage import UsageSnapshot
 from seawall.engine.messages import ConversationMessage, assistant_message_from_api
 
@@ -124,7 +127,7 @@ class AnthropicApiClient:
         if self._api_key:
             kwargs["api_key"] = self._api_key
         if self._base_url:
-            kwargs["base_url"] = self._base_url
+            kwargs["base_url"] = self._base_url.rstrip("/").removesuffix("/v1")  # the library adds it
         return AsyncAnthropic(**kwargs)
 
     async def close(self) -> None:
@@ -170,11 +173,14 @@ class AnthropicApiClient:
 
     async def _stream_once(self, request: ApiMessageRequest) -> AsyncIterator[ApiStreamEvent]:
         """Single attempt at streaming a message."""
-        params: dict[str, Any] = {
-            "model": request.model,
-            "messages": [message.to_api_param() for message in request.messages],
-            "max_tokens": request.max_tokens,
-        }
+        source = f"anthropic:{request.model}"
+        messages, seen = to_items(
+            request.messages, source=source, begin=[request.system_prompt, request.tools],
+            convert=lambda message: [message.to_api_param()],
+        )
+        params: dict[str, Any] = {"model": request.model, "messages": messages, "max_tokens": request.max_tokens}
+        if request.model.startswith("claude"):  # others behind the same interface may not know the field
+            params["cache_control"] = {"type": "ephemeral"}  # each call repeats the conversation: read it from the cache
         if request.system_prompt:
             params["system"] = request.system_prompt
         if request.tools:
@@ -198,16 +204,25 @@ class AnthropicApiClient:
                 raise  # Let retry logic handle it
             raise _translate_api_error(exc) from exc
 
+        message, stop_reason = assistant_message_from_api(final_message), getattr(final_message, "stop_reason", None)
+        if stop_reason == "refusal":
+            raise declined(getattr(getattr(final_message, "stop_details", None), "category", None))
+        if stop_reason == "max_tokens" and (message.tool_uses or not message.text):
+            raise cut_off(request.max_tokens)
+        if final_message.content:
+            original = [block.to_dict(mode="json", exclude_none=True) for block in final_message.content]
+            keep_original(message, source=source, seen=seen, items=[{"role": "assistant", "content": original}])
+
         usage = getattr(final_message, "usage", None)
         yield ApiMessageCompleteEvent(
-            message=assistant_message_from_api(final_message),
+            message=message,
             usage=UsageSnapshot(
                 input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
                 output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
                 cache_creation_input_tokens=int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
                 cache_read_input_tokens=int(getattr(usage, "cache_read_input_tokens", 0) or 0),
             ),
-            stop_reason=getattr(final_message, "stop_reason", None),
+            stop_reason=stop_reason,
         )
 
 

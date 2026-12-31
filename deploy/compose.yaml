@@ -36,10 +36,12 @@ services:
     stop_grace_period: 40s    # a running task is interrupted and saved first
     environment:
       SEAWALL_SERVER_TOKEN: ${SEAWALL_SERVER_TOKEN:?set it in deploy/.env, see .env.example}
-      SEAWALL_PROFILE: openai-compatible
+      SEAWALL_PROFILE: ${MODEL_API:-openai-compatible}
       SEAWALL_BASE_URL: http://gate:8766/v1    # the gate adds the key and passes it on to the provider
       SEAWALL_MODEL: ${MODEL_NAME:?set it in deploy/.env, see .env.example}
+      SEAWALL_MAX_TOKENS: ${MODEL_MAX_TOKENS:-}
       SEAWALL_OPENAI_API_KEY: kept-by-the-gate
+      SEAWALL_ANTHROPIC_API_KEY: kept-by-the-gate
       # Both spellings: curl, for one, reads only the lower-case http_proxy.
       HTTPS_PROXY: http://gate:3128
       https_proxy: http://gate:3128
@@ -62,6 +64,7 @@ services:
     environment:
       GATE_NETWORK: ${NETWORK:-open}
       GATE_EXTRA_HOSTS: ${EXTRA_HOSTS:-}
+      GATE_MODEL_API: ${MODEL_API:-openai-compatible}
       GATE_MODEL_URL: ${MODEL_BASE_URL:?set it in deploy/.env, see .env.example}
       GATE_MODEL_KEY: ${MODEL_API_KEY:-}
     ports: ["127.0.0.1:${SEAWALL_PORT:-8765}:8765"]    # this machine only
