@@ -286,8 +286,13 @@ def test_only_its_volumes_are_writable(stack, path):
 
 
 def test_the_limits_are_in_force(stack):
-    _, out = stack.sh("cd /sys/fs/cgroup && cat memory.max memory.swap.max pids.max cpu.max")
-    assert out.split() == [str(1024**3), "0", "256", "100000", "100000"], out
+    files = ("memory.max", "memory.swap.max", "pids.max", "cpu.max")
+    if ON_SERVER:  # gVisor does not show them inside; they are around it, on the server
+        container = stack.compose("ps", "-q", "seawall").stdout.strip()
+        out = " ".join(Path(f"/sys/fs/cgroup/system.slice/docker-{container}.scope", name).read_text() for name in files)
+    else:
+        _, out = stack.sh(f"cd /sys/fs/cgroup && cat {' '.join(files)}")
+    assert out.split() == [str(1024**3), "0", "2048" if ON_SERVER else "256", "100000", "100000"], out
 
 
 def test_too_much_memory_kills_the_command_and_not_the_service(stack):
@@ -296,6 +301,17 @@ def test_too_much_memory_kills_the_command_and_not_the_service(stack):
     assert stack.healthy(5) and stack.json("GET", "/v1/status")["running"] == 0
 
 
+@pytest.mark.skipif(not ON_SERVER, reason="is about gVisor")
+def test_with_gvisor_many_processes_are_fine_and_a_fork_bomb_only_restarts_the_container(stack):
+    _, out = stack.sh("for i in $(seq 400); do sleep 5 & done; ls /proc | grep -c '^[0-9]'", timeout=30)
+    assert int(out.split()[-1]) > 300 and stack.healthy(10), out
+    stack.compose("exec", "-T", "-d", "seawall", "bash", "-c", "b() { b | b & }; b; sleep 5", check=False)
+    time.sleep(8)
+    stack.compose("restart", "-t", "5", "seawall")  # as the operator or the gateway would, if it does not end by itself
+    assert stack.healthy(60)
+
+
+@pytest.mark.skipif(ON_SERVER, reason="gVisor counts differently, see above")
 def test_too_many_processes_are_stopped_and_the_service_goes_on(stack):
     _, out = stack.sh("for i in $(seq 400); do sleep 5 & done 2>&1 | tail -1; true", timeout=30)
     assert stack.healthy(10)

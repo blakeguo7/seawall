@@ -9,12 +9,17 @@
 services:
   seawall:
     runtime: runsc
+    # gVisor keeps about two processes of its own on the server for each one inside, and ends altogether when
+    # it cannot have another. So the limit is higher here; the memory limit stops a fork bomb as well.
+    pids_limit: 2048
     # gVisor has its own network stack and cannot ask Docker's name server, so the one name the
     # container needs is written into its hosts file.
     extra_hosts: ["gate:${SEAWALL_GATE_IP:-10.231.77.2}"]
   gate:
     networks:
-      inside: {ipv4_address: "${SEAWALL_GATE_IP:-10.231.77.2}"}
+      # With an address of the network card too: gVisor remembers it, and would look for a replaced gate
+      # at the old one for most of a minute.
+      inside: {ipv4_address: "${SEAWALL_GATE_IP:-10.231.77.2}", mac_address: "02:42:0a:e7:4d:02"}
 
 networks:
   inside:
