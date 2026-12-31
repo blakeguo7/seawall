@@ -42,7 +42,7 @@ The two volumes are separate so that a user who fills one with files does not st
 | Root file system | read-only; Seawall's own Python environment belongs to root | |
 | CPU | 1 | `SEAWALL_CPUS` |
 | Memory | 1 GB, no swap. A command that needs more is killed; the service goes on | `SEAWALL_MEMORY` |
-| Processes | 256 | `pids_limit` |
+| Processes | 256 (with gVisor 2048, of which it needs about two for each) | `pids_limit` |
 | Tasks at once | 1 | `CMD` in the Dockerfile |
 | Model calls per message | 100 | `CMD` in the Dockerfile |
 | Events | deleted after 30 days | `CMD` in the Dockerfile |
@@ -82,7 +82,7 @@ In a list, prefer whole host names. A leading dot opens every name below a domai
 docker compose -f compose.yaml -f compose.server.yaml up -d --build --wait
 ```
 
-This file has not been run on a server yet. Check it there before anyone uses it (next section).
+Check it on your server before anyone uses it (next section).
 
 ## Checking it
 
