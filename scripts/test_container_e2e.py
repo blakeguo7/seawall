@@ -138,8 +138,9 @@ class Stack:
                 "volumes": [f"{folder / 'model.py'}:/model.py:ro"], "networks": ["outside"],
                 "healthcheck": {"disable": True}, "init": True,
             },
-            # what an attacker who controls the DNS of an allowed host would do
-            "gate": {"extra_hosts": ["open.bigmodel.cn:169.254.169.254"]},
+            # what an attacker who controls the DNS of an allowed host would do; and on Linux, unlike on a Mac,
+            # the host has no name of its own
+            "gate": {"extra_hosts": ["open.bigmodel.cn:169.254.169.254", "host.docker.internal:host-gateway"]},
         }}))
         files = [ROOT / "deploy" / "compose.yaml", folder / "test.yaml"]
         if ON_SERVER:
