@@ -14,7 +14,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from seawall.api.client import AnthropicApiClient
+from seawall.api.anthropic_client import AnthropicApiClient
 from seawall.config.paths import get_project_issue_file, get_project_pr_comments_file
 from seawall.config.settings import load_settings
 from seawall.engine import QueryEngine

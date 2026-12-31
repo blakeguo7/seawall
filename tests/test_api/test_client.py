@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 
-from seawall.api.client import AnthropicApiClient, ApiMessageRequest
+from seawall.api.anthropic_client import AnthropicApiClient
+from seawall.api.client import ApiMessageRequest
 from seawall.engine.messages import ConversationMessage, ImageBlock, TextBlock
 
 
@@ -13,7 +16,7 @@ def test_anthropic_client_passes_api_key_and_base_url(monkeypatch):
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    monkeypatch.setattr("seawall.api.client.AsyncAnthropic", _FakeAsyncAnthropic)
+    monkeypatch.setattr("seawall.api.anthropic_client.AsyncAnthropic", _FakeAsyncAnthropic)
 
     AnthropicApiClient(api_key="api-key", base_url="https://gateway.example.com")
 
@@ -83,7 +86,7 @@ def test_anthropic_client_streams_with_plain_messages_api(monkeypatch):
         def __init__(self, **kwargs):
             self.messages = _FakeMessages()
 
-    monkeypatch.setattr("seawall.api.client.AsyncAnthropic", _FakeAsyncAnthropic)
+    monkeypatch.setattr("seawall.api.anthropic_client.AsyncAnthropic", _FakeAsyncAnthropic)
 
     client = AnthropicApiClient(api_key="api-key")
 
@@ -109,3 +112,9 @@ def test_anthropic_client_streams_with_plain_messages_api(monkeypatch):
     assert "betas" not in params
     assert "metadata" not in params
     assert "extra_headers" not in params
+
+
+def test_the_server_starts_without_the_companies_libraries():
+    """They have thousands of modules. Loading both made a user on a small server wait for ten seconds."""
+    code = "import sys, seawall.server.app; print(sorted({'anthropic', 'openai'} & set(sys.modules)))"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout == "[]\n"

@@ -15,7 +15,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from seawall.api.openai_client import OpenAICompatibleClient
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
 
 log = logging.getLogger(__name__)
@@ -191,6 +190,8 @@ class ImageToTextTool(BaseTool):
         max_tokens: int,
     ) -> str:
         """Call the vision model via OpenAI-compatible API."""
+        from seawall.api.openai_client import OpenAICompatibleClient  # here, because loading it takes a while
+
         client = OpenAICompatibleClient(
             api_key=api_key,
             base_url=base_url or None,

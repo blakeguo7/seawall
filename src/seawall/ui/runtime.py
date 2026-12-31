@@ -9,10 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
-from seawall.api.client import AnthropicApiClient, SupportsStreamingMessages
-from seawall.api.openai_client import OpenAICompatibleClient
+from seawall.api.client import SupportsStreamingMessages
 from seawall.api.provider import auth_status, detect_provider
-from seawall.api.responses_client import OpenAIResponsesClient
 from seawall.audit import NULL_AUDIT, AuditSink, open_session_audit
 from seawall.tracing import open_session_trace
 from seawall.commands import (
@@ -170,6 +168,21 @@ class RuntimeBundle:
         return "\n".join(lines)
 
 
+def model_client_class(api_format: str) -> type:
+    """The client for an interface. Loads the library behind it, which takes seconds on a small server, and no other."""
+    if api_format == "openai-responses":
+        from seawall.api.responses_client import OpenAIResponsesClient
+
+        return OpenAIResponsesClient
+    if api_format in ("openai", "openai_compat"):
+        from seawall.api.openai_client import OpenAICompatibleClient
+
+        return OpenAICompatibleClient
+    from seawall.api.anthropic_client import AnthropicApiClient
+
+    return AnthropicApiClient
+
+
 def _resolve_api_client_from_settings(settings) -> SupportsStreamingMessages:
     """Build the API client for the session's effective settings.
 
@@ -185,19 +198,9 @@ def _resolve_api_client_from_settings(settings) -> SupportsStreamingMessages:
             _print_auth_resolution_error(settings, exc)
             raise SystemExit(1)
 
-    if settings.api_format in ("openai", "openai_compat", "openai-responses"):
-        auth = _safe_resolve_auth()
-        client = OpenAIResponsesClient if settings.api_format == "openai-responses" else OpenAICompatibleClient
-        return client(
-            api_key=auth.value,
-            base_url=settings.base_url,
-            timeout=settings.timeout,
-        )
     auth = _safe_resolve_auth()
-    return AnthropicApiClient(
-        api_key=auth.value,
-        base_url=settings.base_url,
-    )
+    more = {"timeout": settings.timeout} if settings.api_format.startswith("openai") else {}
+    return model_client_class(settings.api_format)(api_key=auth.value, base_url=settings.base_url, **more)
 
 
 def _print_auth_resolution_error(settings, exc: Exception) -> None:

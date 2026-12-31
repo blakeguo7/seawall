@@ -10,7 +10,8 @@ import json
 
 import pytest
 
-from seawall.api.client import AnthropicApiClient, ApiMessageCompleteEvent, ApiMessageRequest, ApiTextDeltaEvent
+from seawall.api.anthropic_client import AnthropicApiClient
+from seawall.api.client import ApiMessageCompleteEvent, ApiMessageRequest, ApiTextDeltaEvent
 from seawall.api.errors import AuthenticationFailure, RequestFailure
 from seawall.api.responses_client import OpenAIResponsesClient
 from seawall.engine.messages import ConversationMessage, ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
