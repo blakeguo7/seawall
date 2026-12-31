@@ -76,7 +76,7 @@ In a list, prefer whole host names. A leading dot opens every name below a domai
 [compose.server.yaml](../deploy/compose.server.yaml) adds two protections that Docker Desktop cannot give:
 
 - **gVisor**, which gives the container a kernel of its own. Ordinary containers share the server's, and a hole in it is a way out. [Install `runsc`](https://gvisor.dev/docs/user_guide/install/) first.
-- **Disk limits**: 5 GB for the user's files, 1 GB for Seawall's state (`SEAWALL_FILES_SIZE`, `SEAWALL_STATE_SIZE`). Docker can cap a volume only if `/var/lib/docker` is on XFS mounted with `pquota`; elsewhere it refuses to create the volume. Without this file **the disk is not limited**.
+- **Disk limits**: 5 GB for the user's files, 1 GB for Seawall's state (`SEAWALL_FILES_SIZE`, `SEAWALL_STATE_SIZE`). Docker can cap a volume only if `/var/lib/docker` is on XFS mounted with `pquota`; elsewhere it refuses to create the volume. Without this file **the disk is not limited**. Docker also forgets the limit when a volume gets the name of one that was deleted since Docker was started; restart Docker before you create such a volume again.
 
 ```bash
 docker compose -f compose.yaml -f compose.server.yaml up -d --build --wait
