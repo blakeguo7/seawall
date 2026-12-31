@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Iterable
 from seawall.api.client import AnthropicApiClient, SupportsStreamingMessages
 from seawall.api.openai_client import OpenAICompatibleClient
 from seawall.api.provider import auth_status, detect_provider
+from seawall.api.responses_client import OpenAIResponsesClient
 from seawall.audit import NULL_AUDIT, AuditSink, open_session_audit
 from seawall.tracing import open_session_trace
 from seawall.commands import (
@@ -184,9 +185,10 @@ def _resolve_api_client_from_settings(settings) -> SupportsStreamingMessages:
             _print_auth_resolution_error(settings, exc)
             raise SystemExit(1)
 
-    if settings.api_format in ("openai", "openai_compat"):
+    if settings.api_format in ("openai", "openai_compat", "openai-responses"):
         auth = _safe_resolve_auth()
-        return OpenAICompatibleClient(
+        client = OpenAIResponsesClient if settings.api_format == "openai-responses" else OpenAICompatibleClient
+        return client(
             api_key=auth.value,
             base_url=settings.base_url,
             timeout=settings.timeout,

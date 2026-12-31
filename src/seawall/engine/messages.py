@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Annotated, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 
 class TextBlock(BaseModel):
@@ -67,6 +67,7 @@ class ConversationMessage(BaseModel):
 
     role: Literal["user", "assistant"]
     content: list[ContentBlock] = Field(default_factory=list)
+    _original: Any = PrivateAttr(default=None)  # see seawall.api.replay
 
     @field_validator("content", mode="before")
     @classmethod

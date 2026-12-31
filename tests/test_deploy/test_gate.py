@@ -313,19 +313,22 @@ class ProviderStub:
         writer.close()
 
 
-async def test_the_gate_adds_the_key_that_seawall_does_not_have(doors, capsys):
+@pytest.mark.parametrize("api,action", [
+    ("openai-compatible", "/chat/completions"), ("openai-responses", "/responses"), ("claude-api", "/messages"),
+])
+async def test_the_gate_adds_the_key_that_seawall_does_not_have(doors, capsys, api, action):
     provider = ProviderStub()
     far = await asyncio.start_server(provider.serve, "127.0.0.1", 0)
     port = far.sockets[0].getsockname()[1]
-    model = await doors(gate.ToModel(("127.0.0.1", 1), f"http://127.0.0.1:{port}/api/paas/v4", "the-real-key"))
+    model = await doors(gate.ToModel(("127.0.0.1", 1), f"http://127.0.0.1:{port}/api/paas/v4", "the-real-key", api))
     answer = await exchange(model, (
-        b"POST /v1/chat/completions HTTP/1.1\r\nHost: gate:8766\r\nAuthorization: Bearer kept-by-the-gate\r\n"
-        b"Content-Length: 4\r\nConnection: keep-alive\r\nX-Other: 1\r\n\r\nbody"
-    ))
+        f"POST /v1{action} HTTP/1.1\r\nHost: gate:8766\r\nAuthorization: Bearer kept-by-the-gate\r\nX-Api-Key: another\r\n"
+        "Content-Length: 4\r\nConnection: keep-alive\r\nX-Other: 1\r\n\r\nbody"
+    ).encode())
     assert answer.endswith(b"data: hi\n\n")
     head, _, body = provider.requests[0].partition(b"\r\n\r\n")
     lines = head.decode().split("\r\n")
-    assert lines[0] == "POST /api/paas/v4/chat/completions HTTP/1.1" and body == b"body"
+    assert lines[0] == f"POST /api/paas/v4{action} HTTP/1.1" and body == b"body"
     assert sorted(lines[1:]) == ["Authorization: Bearer the-real-key", "Connection: close", "Content-Length: 4",
                                  f"Host: 127.0.0.1:{port}", "X-Other: 1"]
     assert "the-real-key" not in capsys.readouterr().out

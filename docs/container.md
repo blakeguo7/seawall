@@ -19,7 +19,7 @@ cp .env.example .env          # then fill in a server token, the model's address
 docker compose up -d --build --wait
 ```
 
-`.env.example` has the settings for DeepSeek, Qwen and GLM.
+`.env.example` has the settings for DeepSeek, Qwen, GLM, Claude and OpenAI.
 
 It answers on `http://127.0.0.1:8765` like any `seawall serve` (see [server.md](server.md)). `docker compose logs -f` follows it, `docker compose down` stops it and keeps the data. `docker compose down -v` **also deletes the data**.
 
@@ -55,7 +55,7 @@ Sessions in the container may use the permission mode `full_auto`, in which the 
 
 The container is on a network that leads nowhere: it has no route out, no address of the host, and no forwarding of name lookups. What it has is the address of `gate`, which offers two ways on.
 
-**To the model.** Seawall sends its requests to the gate without a key. The gate adds the key and passes them on to the provider, for chat requests only. So the key is not in the container, and a command that the agent was talked into running can neither read it nor give it away.
+**To the model.** Seawall sends its requests to the gate without a key. The gate adds the key and passes them on to the provider, for chat requests only: one path, which depends on the interface the provider speaks (`MODEL_API`). So the key is not in the container, and a command that the agent was talked into running can neither read it nor give it away.
 
 **To the web.** How far this leads is `NETWORK` in `deploy/.env`:
 
