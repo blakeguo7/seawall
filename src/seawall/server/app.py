@@ -7,6 +7,7 @@ does not.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -32,6 +33,7 @@ from seawall.server.files import WorkspaceFiles
 from seawall.server.manager import ClientFactory, RunHandle, SessionManager
 from seawall.server.schemas import ApprovalIn, MessageIn, SessionChange, SessionSpec
 from seawall.server.store import EventRow, SessionStore
+from seawall.ui.runtime import model_client_class
 
 log = logging.getLogger(__name__)
 
@@ -426,6 +428,8 @@ def create_app(config: ServerConfig, *, client_factory: ClientFactory | None = N
         check_environment()
         await store.open()
         await manager.recover()
+        if client_factory is None:  # meanwhile, so that the first message does not have to wait for it
+            app.state.warm_up = asyncio.create_task(asyncio.to_thread(model_client_class, load_settings().api_format))
         try:
             yield
         finally:

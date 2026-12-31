@@ -7,10 +7,8 @@ import logging
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
-from seawall.api.openai_client import _normalize_openai_base_url
 from seawall.tools.base import BaseTool, ToolExecutionContext, ToolResult
 
 log = logging.getLogger(__name__)
@@ -112,6 +110,10 @@ class ImageGenerationTool(BaseTool):
 
     @staticmethod
     async def _generate_images(arguments: ImageGenerationToolInput, model: str, api_key: str, base_url: str) -> list[str]:
+        from openai import AsyncOpenAI  # here, because loading it takes a while
+
+        from seawall.api.openai_client import _normalize_openai_base_url
+
         client = AsyncOpenAI(
             api_key=api_key,
             base_url=_normalize_openai_base_url(base_url),
@@ -122,6 +124,10 @@ class ImageGenerationTool(BaseTool):
 
     @staticmethod
     async def _edit_images(arguments: ImageGenerationToolInput, model: str, api_key: str, base_url: str) -> list[str]:
+        from openai import AsyncOpenAI  # here, because loading it takes a while
+
+        from seawall.api.openai_client import _normalize_openai_base_url
+
         client = AsyncOpenAI(
             api_key=api_key,
             base_url=_normalize_openai_base_url(base_url),

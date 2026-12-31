@@ -305,8 +305,8 @@ def test_too_many_processes_are_stopped_and_the_service_goes_on(stack):
 
 @pytest.mark.skipif(not ON_SERVER, reason="needs a Linux server with gVisor and disk quotas")
 def test_on_a_server_it_has_its_own_kernel_and_a_full_disk_stops_only_itself(stack):
-    _, out = stack.sh("dmesg | head -5")
-    assert "gVisor" in out, out
+    _, out = stack.sh("uname -r")
+    assert "gvisor" in out, out
     code, out = stack.sh("head -c 6G /dev/zero > big; ls -l big; rm -f big", timeout=300)
     assert "No space left" in out or "quota" in out.lower(), out
     assert stack.healthy(10)
